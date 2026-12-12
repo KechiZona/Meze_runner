@@ -8,7 +8,9 @@ public class Player extends GameObject {
     private float speed = 200f;
     private final BoxCollider hitbox;
 
-    private int health = 3;
+    public static final int MAX_HEALTH = 3;
+    private int health = MAX_HEALTH;
+    private boolean hasKey;
     private float damageCooldown = 0f;
 
     private static final float DAMAGE_COOLDOWN = 2f;
@@ -85,6 +87,22 @@ public class Player extends GameObject {
         if (isDead()) {
             System.out.println("GAME OVER");
         }
+    }
+
+    public boolean hasKey() {
+        return hasKey;
+    }
+
+    public void collectKey() {
+        hasKey = true;
+    }
+
+    public boolean restoreLife() {
+        if (isDead() || health == MAX_HEALTH) {
+            return false;
+        }
+        health++;
+        return true;
     }
 
     public int getHealth() {

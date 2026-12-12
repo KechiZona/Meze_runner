@@ -1,10 +1,7 @@
 package com.azset.mazerunner.collision;
 
 import com.azset.mazerunner.map.GameMap;
-import com.azset.mazerunner.map.TileType;
 import com.azset.mazerunner.model.Player;
-
-import com.azset.mazerunner.collision.BoxCollider;
 
 public class CollisionSystem {
 
@@ -12,6 +9,10 @@ public class CollisionSystem {
 
     public CollisionSystem(GameMap map) {
         this.map = map;
+    }
+
+    public boolean exitOpen(Player player) {
+        return !map.requiresKey() || player.hasKey();
     }
 
     public boolean isColliding(Player p) {
@@ -43,7 +44,7 @@ public class CollisionSystem {
                 }
                 int mapY = map.getHeight() - 1 - y;
 
-                if (map.getTile(x, mapY).isWall()) {
+                if (map.getTile(x, mapY).blocksMovement(exitOpen(p))) {
                     return true;
                 }
 

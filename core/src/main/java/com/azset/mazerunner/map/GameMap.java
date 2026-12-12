@@ -225,6 +225,18 @@ public class GameMap {
         throw new IllegalStateException("Map has no ENTRY tile");
     }
 
+    public List<int[]> getKeyCoordinates() {
+        return List.copyOf(keyCoordinates);
+    }
+
+    public List<int[]> getLifePickupCoordinates() {
+        return List.copyOf(lifePickupCoordinates);
+    }
+
+    public boolean requiresKey() {
+        return !keyCoordinates.isEmpty();
+    }
+
     public List<int[]> getEnemyCoordinates() {
         return enemyCoordinates;
     }
