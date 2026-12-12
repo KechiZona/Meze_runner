@@ -15,10 +15,10 @@ public class GameHud implements Disposable {
     private final GlyphLayout layout = new GlyphLayout();
 
     public GameHud() {
-        font = createFont();
+        font = createFont(20);
     }
 
-    private BitmapFont createFont() {
+    public static BitmapFont createFont(int size) {
 
         FreeTypeFontGenerator generator =
                 new FreeTypeFontGenerator(
@@ -29,7 +29,7 @@ public class GameHud implements Disposable {
             FreeTypeFontGenerator.FreeTypeFontParameter params =
                     new FreeTypeFontGenerator.FreeTypeFontParameter();
 
-            params.size = 20;
+            params.size = size;
             params.color = Color.WHITE;
             params.borderWidth = 1f;
             params.borderColor = new Color(
@@ -71,7 +71,7 @@ public class GameHud implements Disposable {
                 seconds
         );
 
-        float topY = height - 12f;
+        float topY = height - 16f;
 
         font.setColor(hasKey ? Color.LIME : Color.CYAN);
         font.draw(batch, leftHud, 20f, topY);

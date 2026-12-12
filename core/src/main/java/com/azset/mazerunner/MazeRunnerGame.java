@@ -1,6 +1,9 @@
 package com.azset.mazerunner;
 
 import com.azset.mazerunner.map.GameMap;
+import com.azset.mazerunner.map.CircuitBoard;
+import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.Input.Buttons;
 import com.azset.mazerunner.map.MapLoader;
 import com.azset.mazerunner.map.MapRenderer;
 import com.azset.mazerunner.model.EnemyRenderer;
@@ -19,7 +22,11 @@ import com.badlogic.gdx.utils.viewport.FitViewport;
 public class MazeRunnerGame extends Game {
     static final int LEVEL_COUNT = 3;
     private final OrthographicCamera cam = new OrthographicCamera();
-    private final FitViewport viewport = new FitViewport(240f, 135f, cam);
+    private final FitViewport viewport = new FitViewport(960, 540, cam);
+    private final CircuitBoard[] boards = new CircuitBoard[LEVEL_COUNT];
+    private final Vector2 cursor = new Vector2();
+    private float zoom = 1;
+    private int hovered;
     private SpriteBatch batch;
     private Texture playerTexture;
     private EnemyRenderer enemyRenderer;
@@ -34,11 +41,20 @@ public class MazeRunnerGame extends Game {
         playerTexture = new Texture(Gdx.files.internal("maze_runner_sprites/assets/player1.png"));
         mapRenderer = new MapRenderer(batch);
         enemyRenderer = new EnemyRenderer();
-        overlay = new GameOverlay(batch);
+        MapLoader loader = new MapLoader();
+        boards[0] = new CircuitBoard(loader.load("maps/level1.properties"), "I/O Port", "37eacb");
+        boards[1] = new CircuitBoard(loader.load("maps/level2.properties"), "RAM Bus", "ffaf56");
+        boards[2] = new CircuitBoard(loader.load("maps/level3.properties"), "Core Lock", "a9e97e");
+        prefs=Gdx.app.getPreferences("MazeRunner.local");
+        records=new RunRecords(prefs);
+        alias=prefs.getString("alias","CYAN_CORE");
+        audio=new GameAudio(prefs);
+        overlay = new GameOverlay(batch, boards);
         Gdx.input.setInputProcessor(new InputAdapter() {
             @Override
             public boolean scrolled(float amountX, float amountY) {
-                cam.zoom = MathUtils.clamp(cam.zoom + amountY * 0.1f, 0.75f, 1.25f);
+                if(mode!=Mode.PLAY) return false;
+                zoom = MathUtils.clamp(zoom + amountY * 0.1f, 0.45f, 1f);
                 return true;
             }
         });
@@ -49,47 +65,96 @@ public class MazeRunnerGame extends Game {
     }
 
     private void start(int selected) {
+        mode=Mode.PLAY;
         number = selected;
-        level = new GameLevel(new MapLoader().load("maps/level" + number + ".properties"));
-        cam.zoom = 1f;
+        level = new GameLevel(boards[number-1].map);
+        zoom = 1f;
     }
 
     private int held(int key, int alternate) {
         return Gdx.input.isKeyPressed(key) || Gdx.input.isKeyPressed(alternate) ? 1 : 0;
     }
 
+    enum Mode { MENU, PLAY, PAUSE, WON, LOST, RANKS }
+    private Mode mode = Mode.MENU;
+    private RunRecords records;
+    private GameAudio audio;
+    private com.badlogic.gdx.Preferences prefs;
+    private String alias;
+
+    private boolean pressed(int key) { return Gdx.input.isKeyJustPressed(key); }
+
+    private void changeName() {
+        Gdx.input.getTextInput(new com.badlogic.gdx.Input.TextInputListener() {
+            public void input(String value) {
+                String clean=value.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9_]","");
+                if (!clean.isEmpty()) {
+                    alias=clean.substring(0,Math.min(clean.length(),12));
+                    prefs.putString("alias",alias).flush();
+                }
+            }
+            public void canceled() {}
+        },"Player name (A-Z, 0-9, _)",alias,"CYAN_CORE");
+    }
+
+    private void menu() {
+        mode=Mode.MENU;
+        level=null;
+    }
+
     private void handleInput() {
-        if (Gdx.input.isKeyJustPressed(Keys.ESCAPE)) {
-            if (level == null) {
-                Gdx.app.exit();
-            } else {
-                level = null;
+        cursor.set(Gdx.input.getX()-viewport.getScreenX(),
+                Gdx.graphics.getHeight()-Gdx.input.getY()-viewport.getScreenY());
+        cursor.scl(960f/viewport.getScreenWidth(),540f/viewport.getScreenHeight());
+        hovered = mode==Mode.MENU ? overlay.hit(cursor.x,cursor.y) : 0;
+        GameOverlay.Control button=overlay.buttonAt(mode,cursor.x,cursor.y);
+        GameOverlay.Control action=Gdx.input.isButtonJustPressed(Buttons.LEFT)?button:null;
+        boolean esc=pressed(Keys.ESCAPE), enter=pressed(Keys.ENTER);
+        if(action!=null || esc || enter || pressed(Keys.P) || pressed(Keys.R)) audio.click();
+        if(action==GameOverlay.Control.RETURN || action==GameOverlay.Control.BACK || action==GameOverlay.Control.HOME) {
+            menu();
+            return;
+        }
+        switch(mode) {
+            case MENU -> {
+                if(esc) Gdx.app.exit();
+                else if(pressed(Keys.L) || action==GameOverlay.Control.RANK) mode=Mode.RANKS;
+                else if(pressed(Keys.N) || action==GameOverlay.Control.NAME) changeName();
+                else if(hovered>0 && Gdx.input.isButtonJustPressed(Buttons.LEFT)) start(hovered);
+                else if(enter) start(1);
+                else for(int i=1;i<=LEVEL_COUNT;i++) if(pressed(Keys.NUM_0+i)) start(i);
             }
-        } else if (level == null) {
-            if (Gdx.input.isKeyJustPressed(Keys.ENTER)) {
-                start(1);
+            case RANKS -> { if(esc || enter || pressed(Keys.L)) menu(); }
+            case PAUSE -> {
+                if(esc || enter || pressed(Keys.P) || action==GameOverlay.Control.RESUME) mode=Mode.PLAY;
+                else if(pressed(Keys.R) || action==GameOverlay.Control.RESTART) start(number);
+                else if(pressed(Keys.M)) menu();
+                else if(action==GameOverlay.Control.SFX) audio.toggleEffects();
+                else if(action==GameOverlay.Control.MUSIC) audio.toggleMusic();
             }
-            for (int i = 1; i <= LEVEL_COUNT; i++) {
-                if (Gdx.input.isKeyJustPressed(Keys.NUM_0 + i)) {
-                    start(i);
-                    break;
+            case WON, LOST -> {
+                if(esc) menu();
+                else if(pressed(Keys.R)) start(number);
+                else if(enter || action==GameOverlay.Control.PRIMARY) {
+                    if(mode==Mode.LOST) start(number);
+                    else if(number<LEVEL_COUNT) start(number+1);
+                    else mode=Mode.RANKS;
                 }
             }
-        } else if (Gdx.input.isKeyJustPressed(Keys.R)) {
-            start(number);
-        } else if (level.isComplete()) {
-            if (Gdx.input.isKeyJustPressed(Keys.ENTER)) {
-                if (number < LEVEL_COUNT) {
-                    start(number + 1);
-                } else {
-                    level = null;
+            case PLAY -> {
+                if(esc || pressed(Keys.P)) mode=Mode.PAUSE;
+                else if(pressed(Keys.R)) start(number);
+                else {
+                    int dx=held(Keys.D, Keys.RIGHT)-held(Keys.A, Keys.LEFT);
+                    int dy=held(Keys.W, Keys.UP)-held(Keys.S, Keys.DOWN);
+                    level.update(Math.min(.1f,Gdx.graphics.getDeltaTime()),dx,dy,held(Keys.SHIFT_LEFT,Keys.SHIFT_RIGHT)!=0);
+                    if(level.isComplete() || level.player().isDead()) {
+                        mode=level.isComplete()?Mode.WON:Mode.LOST;
+                        audio.finish(mode==Mode.WON);
+                        if(mode==Mode.WON) records.add(alias,level.score(),number);
+                    }
                 }
             }
-        } else {
-            int dx = held(Keys.D, Keys.RIGHT) - held(Keys.A, Keys.LEFT);
-            int dy = held(Keys.W, Keys.UP) - held(Keys.S, Keys.DOWN);
-            boolean sprint = held(Keys.SHIFT_LEFT, Keys.SHIFT_RIGHT) != 0;
-            level.update(Math.min(0.1f, Gdx.graphics.getDeltaTime()), dx, dy, sprint);
         }
     }
 
@@ -98,10 +163,10 @@ public class MazeRunnerGame extends Game {
         handleInput();
         ScreenUtils.clear(0.035f, 0.055f, 0.105f, 1);
         viewport.apply();
-        if (level != null) {
+        if (mode==Mode.PLAY) {
             drawWorld();
         }
-        overlay.draw(level, number);
+        overlay.draw(level,number,hovered,mode,records,audio,alias);
     }
 
     private void drawWorld() {
@@ -109,19 +174,23 @@ public class MazeRunnerGame extends Game {
         Player player = level.player();
         float mapWidth = map.getWidth() * map.getTileSize();
         float mapHeight = map.getHeight() * map.getTileSize();
+        cam.zoom = Math.max(mapWidth/922f, mapHeight/464f) * zoom;
         float halfWidth = Math.min(mapWidth, cam.viewportWidth * cam.zoom) / 2;
-        float halfHeight = Math.min(mapHeight, cam.viewportHeight * cam.zoom) / 2;
+        float halfHeight = Math.min(mapHeight, 484 * cam.zoom) / 2;
         cam.position.set(
                 MathUtils.clamp(player.getX() + player.getWidth() / 2, halfWidth, mapWidth - halfWidth),
-                MathUtils.clamp(player.getY() + player.getHeight() / 2, halfHeight, mapHeight - halfHeight),
+                MathUtils.clamp(player.getY() + player.getHeight() / 2, halfHeight, mapHeight - halfHeight) + 24 * cam.zoom,
                 0);
         cam.update();
         batch.setProjectionMatrix(cam.combined);
-        mapRenderer.render(level);
-
         batch.begin();
+        mapRenderer.render(level,boards[number-1]);
         enemyRenderer.render(batch, level.enemies());
+        if (player.isInvulnerable() && ((int)(level.elapsedSeconds()*8) % 2 == 0)) {
+            batch.setColor(1,1,1,.48f);
+        }
         batch.draw(playerTexture, player.getX(), player.getY(), player.getWidth(), player.getHeight());
+        batch.setColor(com.badlogic.gdx.graphics.Color.WHITE);
         batch.end();
     }
 
@@ -133,9 +202,11 @@ public class MazeRunnerGame extends Game {
     @Override
     public void dispose() {
         Gdx.input.setInputProcessor(null);
+        for (CircuitBoard board : boards) board.dispose();
         mapRenderer.dispose();
         playerTexture.dispose();
         enemyRenderer.dispose();
+        audio.dispose();
         overlay.dispose();
         batch.dispose();
     }

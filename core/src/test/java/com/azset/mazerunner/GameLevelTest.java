@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,12 +28,44 @@ class GameLevelTest {
         GameLevel first = new GameLevel(bundled(1));
         assertTrue(first.exitOpen());
         assertEquals(2, first.enemies().getEnemies().size());
-        assertEquals(TileType.PATH, first.map().getTile(10, 7));
-        assertEquals(TileType.PATH, first.map().getTile(13, 9));
+        for (int[] spawn : first.map().getEnemyCoordinates()) {
+            assertEquals(TileType.PATH, first.map().getTile(spawn[0], spawn[1]));
+        }
         assertTrue(new GameLevel(bundled(2)).exitOpen());
         GameLevel last = new GameLevel(bundled(3));
         assertFalse(last.exitOpen());
         assertArrayEquals(new int[]{15, 7}, last.map().getKeyCoordinates().get(0));
+    }
+
+    @Test
+    void shippedLevelsHaveSafeRoutesToItemsAndExit() throws IOException {
+        for (int number = 1; number <= 3; number++) {
+            GameMap map = bundled(number);
+            boolean[][] seen = new boolean[map.getWidth()][map.getHeight()];
+            ArrayDeque<int[]> queue = new ArrayDeque<>();
+            queue.add(map.getEntryCoordinates());
+            boolean reachedExit = false;
+            while (!queue.isEmpty()) {
+                int[] cell = queue.remove();
+                int x = cell[0], y = cell[1];
+                if (x < 0 || y < 0 || x >= map.getWidth() || y >= map.getHeight() || seen[x][y]) continue;
+                TileType tile = map.getTile(x, y);
+                if (tile.isWall() || tile == TileType.TRAP) continue;
+                seen[x][y] = true;
+                // The exit ends the run, so it cannot be a shortcut to the key.
+                if (tile == TileType.EXIT) {
+                    reachedExit = true;
+                    continue;
+                }
+                queue.add(new int[]{x + 1, y});
+                queue.add(new int[]{x - 1, y});
+                queue.add(new int[]{x, y + 1});
+                queue.add(new int[]{x, y - 1});
+            }
+            assertTrue(reachedExit, "Exit on level " + number);
+            for (int[] key : map.getKeyCoordinates()) assertTrue(seen[key[0]][key[1]]);
+            for (int[] life : map.getLifePickupCoordinates()) assertTrue(seen[life[0]][life[1]]);
+        }
     }
 
     private GameMap maze(String... objects) {
