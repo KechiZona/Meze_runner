@@ -15,6 +15,7 @@ public class GameMap {
     private final List<int[]> lifePickupCoordinates;
     private final List<int[]> enemyCoordinates;
 
+
     private final TileType[][] tiles;
 
     public GameMap(Properties properties) {
@@ -227,5 +228,9 @@ public class GameMap {
 
     public List<int[]> getEnemyCoordinates() {
         return enemyCoordinates;
+    }
+
+    public List<int[]> getKeyCoordinates() {
+        return keyCoordinates;
     }
 }

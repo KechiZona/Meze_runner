@@ -43,7 +43,7 @@ public class CollisionSystem {
                 }
                 int mapY = map.getHeight() - 1 - y;
 
-                if (map.getTile(x, mapY).isWall()) {
+                if (map.getTile(x, mapY).blocksMovement(p.hasKey())) {
                     return true;
                 }
 

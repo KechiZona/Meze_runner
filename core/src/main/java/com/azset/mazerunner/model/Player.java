@@ -12,6 +12,7 @@ public class Player extends GameObject {
     private float damageCooldown = 0f;
 
     private static final float DAMAGE_COOLDOWN = 2f;
+    private boolean hasKey = false;
 
     public Player(float x, float y, float size) {
         super(x, y, size, size);
@@ -97,5 +98,13 @@ public class Player extends GameObject {
 
     public boolean isInvulnerable() {
         return damageCooldown > 0;
+    }
+
+    public boolean hasKey() {
+        return hasKey;
+    }
+
+    public void collectKey() {
+        hasKey = true;
     }
 }

@@ -3,6 +3,7 @@ package com.azset.mazerunner;
 import com.azset.mazerunner.map.GameMap;
 import com.azset.mazerunner.map.MapLoader;
 import com.azset.mazerunner.map.MapRenderer;
+import com.azset.mazerunner.map.TileType;
 import com.azset.mazerunner.model.Player;
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Gdx;
@@ -22,6 +23,15 @@ import com.azset.mazerunner.model.EnemyRenderer;
 import com.azset.mazerunner.model.EnemyCollision;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 
+import com.azset.mazerunner.model.KeyManager;
+import com.azset.mazerunner.model.KeyRenderer;
+
+import com.azset.mazerunner.model.KeyCollision;
+import com.azset.mazerunner.model.ScoreManager;
+
+import com.azset.mazerunner.ui.GameHud;
+
+
 public class MazeRunnerGame extends Game {
     private ShapeRenderer shapes;
     private OrthographicCamera cam;
@@ -33,6 +43,13 @@ public class MazeRunnerGame extends Game {
     private EnemyManager enemyManager;
     private EnemyRenderer enemyRenderer;
     private BitmapFont font;
+    private boolean win = false;
+    private ScoreManager scoreManager;
+    private GameHud gameHud;
+    private OrthographicCamera hudCamera;
+
+    private static final int PLAYER_MAX_HEALTH = 3;
+
 
 
     private MapRenderer mapRenderer;
@@ -44,6 +61,70 @@ public class MazeRunnerGame extends Game {
 
     private static final float MIN_ZOOM = 0.75f;
     private static final float MAX_ZOOM = 1.25f;
+
+    private KeyManager keyManager;
+    private KeyRenderer keyRenderer;
+
+    public boolean isWin() {
+        return win;
+    }
+
+    private void checkWinCondition() {
+
+        if (!player.hasKey()) {
+            return;
+        }
+
+        float centerX = player.getX() + player.getWidth() / 2f;
+        float centerY = player.getY() + player.getHeight() / 2f;
+
+        int tileSize = map.getTileSize();
+
+        int tileX = (int) Math.floor(centerX / tileSize);
+
+        int worldTileY = (int) Math.floor(centerY / tileSize);
+
+        int mapY = map.getHeight() - 1 - worldTileY;
+
+        if (tileX < 0 || tileX >= map.getWidth()
+                || mapY < 0 || mapY >= map.getHeight()) {
+            return;
+        }
+
+        if (map.getTile(tileX, mapY) == TileType.EXIT) {
+
+            win = true;
+
+            int finalScore =
+                    scoreManager.calculateScore(player.getHealth());
+
+            System.out.println("YOU WIN!");
+            System.out.println("FINAL SCORE: " + finalScore);
+        }
+    }
+
+    private void restartGame() {
+
+        int[] entry = map.getEntryCoordinates();
+
+        float tileSize = map.getTileSize();
+        float playerSize = 12f;
+
+        float startX = entry[0] * tileSize;
+        float startY = (map.getHeight() - 1 - entry[1]) * tileSize;
+        win = false;
+        scoreManager.reset();
+
+        startX += (tileSize - playerSize) / 2f;
+        startY += (tileSize - playerSize) / 2f;
+
+        player = new Player(startX, startY, playerSize);
+
+        enemyManager = new EnemyManager(map);
+        keyManager = new KeyManager(map);
+
+        System.out.println("GAME RESTARTED!");
+    }
 
     @Override
     public void create() {
@@ -100,16 +181,38 @@ public class MazeRunnerGame extends Game {
         enemyManager = new EnemyManager(map);
         enemyRenderer = new EnemyRenderer();
 
+        keyManager = new KeyManager(map);
+        keyRenderer = new KeyRenderer();
+        scoreManager = new ScoreManager();
+
         font = new BitmapFont();
         font.getData().setScale(0.7f);
+
+        hudCamera = new OrthographicCamera();
+
+        hudCamera.setToOrtho(
+                false,
+                Gdx.graphics.getWidth(),
+                Gdx.graphics.getHeight()
+        );
+
+        hudCamera.update();
+
+        gameHud = new GameHud();
+
+
     }
 
     @Override
     public void render() {
         float dt = Gdx.graphics.getDeltaTime();
 
-        if (!player.isDead()) {
+        if (Gdx.input.isKeyJustPressed(Input.Keys.R)) {
+            restartGame();
+        }
 
+        if (!player.isDead() && !win) {
+            scoreManager.update(dt);
             player.update(dt);
 
             if (Gdx.input.isKeyPressed(Input.Keys.W)) {
@@ -128,12 +231,21 @@ public class MazeRunnerGame extends Game {
                 collisionSystem.movePlayer(player, 0.6f, 0, dt);
             }
 
+
             enemyManager.update(dt, player);
 
             EnemyCollision.checkCollisions(
                     player,
                     enemyManager
             );
+
+            KeyCollision.checkCollisions(
+                    player,
+                    keyManager
+            );
+
+            checkWinCondition();
+
         }
 
 
@@ -197,7 +309,7 @@ public class MazeRunnerGame extends Game {
 
         batch.begin();
         enemyRenderer.render(batch, enemyManager);
-
+        keyRenderer.render(batch, keyManager);
 
 
         batch.draw(
@@ -209,7 +321,24 @@ public class MazeRunnerGame extends Game {
         );
 
         batch.end();
+
+        // HUD rendering
+        batch.setProjectionMatrix(hudCamera.combined);
+
+        batch.begin();
+
+        gameHud.render(
+                batch,
+                player.getHealth(),
+                PLAYER_MAX_HEALTH,
+                player.hasKey(),
+                scoreManager.calculateScore(player.getHealth()),
+                scoreManager.getElapsedSeconds()
+        );
+
+        batch.end();
     }
+
 
     @Override
     public void resize(int width, int height) {
@@ -221,6 +350,8 @@ public class MazeRunnerGame extends Game {
         batch.dispose();
         playerTexture.dispose();
         enemyRenderer.dispose();
+        keyRenderer.dispose();
         font.dispose();
+        gameHud.dispose();
     }
 }
