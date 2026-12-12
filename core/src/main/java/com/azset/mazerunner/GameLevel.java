@@ -7,6 +7,10 @@ import com.azset.mazerunner.model.EnemyCollision;
 import com.azset.mazerunner.model.EnemyManager;
 import com.azset.mazerunner.model.Player;
 
+import com.azset.mazerunner.model.KeyManager;
+import com.azset.mazerunner.model.KeyCollision;
+import com.azset.mazerunner.model.ScoreManager;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -16,7 +20,8 @@ public final class GameLevel {
     private final Player player;
     private final CollisionSystem collisions;
     private final EnemyManager enemies;
-    private final List<int[]> keys;
+    private final KeyManager keys;
+    private final ScoreManager score = new ScoreManager();
     private final List<int[]> lives;
     private boolean complete;
 
@@ -30,7 +35,7 @@ public final class GameLevel {
                 (map.getHeight() - 1 - entry[1]) * tile + offset, size);
         collisions = new CollisionSystem(map);
         enemies = new EnemyManager(map);
-        keys = map.getKeyCoordinates();
+        keys = new KeyManager(map);
         lives = new ArrayList<>(map.getLifePickupCoordinates());
     }
 
@@ -46,6 +51,7 @@ public final class GameLevel {
         int steps = Math.max(1, (int) Math.ceil(dt * 60));
         float step = dt / steps;
         for (int i = 0; i < steps && !complete && !player.isDead(); i++) {
+            score.update(step);
             player.update(step);
             collisions.movePlayer(player, dx * scale, dy * scale, step);
             checkTile();
@@ -61,12 +67,7 @@ public final class GameLevel {
         int x = (int) ((player.getX() + player.getWidth() / 2) / tile);
         int y = map.getHeight() - 1 - (int) ((player.getY() + player.getHeight() / 2) / tile);
 
-        for (int[] key : keys()) {
-            if (key[0] == x && key[1] == y) {
-                player.collectKey();
-                break;
-            }
-        }
+        KeyCollision.checkCollisions(player, keys);
         for (int i = 0; i < lives.size(); i++) {
             int[] life = lives.get(i);
             if (life[0] == x && life[1] == y && player.restoreLife()) {
@@ -81,9 +82,9 @@ public final class GameLevel {
         complete = terrain == TileType.EXIT && exitOpen();
     }
 
-    public List<int[]> keys() {
-        return player.hasKey() ? List.of() : keys;
-    }
+    public KeyManager keys() { return keys; }
+    public int score() { return score.calculateScore(player.getHealth()); }
+    public float elapsedSeconds() { return score.getElapsedSeconds(); }
 
     public List<int[]> lives() { return lives; }
     public boolean exitOpen() { return collisions.exitOpen(player); }

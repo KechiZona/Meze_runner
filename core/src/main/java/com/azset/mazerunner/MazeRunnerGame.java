@@ -44,6 +44,10 @@ public class MazeRunnerGame extends Game {
         });
     }
 
+    public boolean isWin() {
+        return level != null && level.isComplete();
+    }
+
     private void start(int selected) {
         number = selected;
         level = new GameLevel(new MapLoader().load("maps/level" + number + ".properties"));

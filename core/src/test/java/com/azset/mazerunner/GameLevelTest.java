@@ -32,7 +32,7 @@ class GameLevelTest {
         assertTrue(new GameLevel(bundled(2)).exitOpen());
         GameLevel last = new GameLevel(bundled(3));
         assertFalse(last.exitOpen());
-        assertArrayEquals(new int[]{15, 7}, last.keys().get(0));
+        assertArrayEquals(new int[]{15, 7}, last.map().getKeyCoordinates().get(0));
     }
 
     private GameMap maze(String... objects) {
@@ -63,7 +63,7 @@ class GameLevelTest {
         assertTrue(level.player().getHitbox().getX() + level.player().getHitbox().getWidth() <= 32);
         level.update(0.13f, 0, -1, false);
         assertTrue(level.player().hasKey());
-        assertTrue(level.keys().isEmpty());
+        assertTrue(level.keys().getKeys().isEmpty());
         level.update(0.13f, 0, 1, false);
         level.update(0.15f, 1, 0, false);
         assertTrue(level.isComplete());
@@ -75,9 +75,11 @@ class GameLevelTest {
         GameLevel level = new GameLevel(maze());
         level.update(0.3f, 1, 0, false);
         assertTrue(level.isComplete());
+        float elapsed = level.elapsedSeconds();
         float x = level.player().getX();
         level.update(0.2f, -1, 0, false);
         assertEquals(x, level.player().getX());
+        assertEquals(elapsed, level.elapsedSeconds());
     }
 
     @Test
@@ -106,6 +108,18 @@ class GameLevelTest {
         assertEquals(Player.MAX_HEALTH, level.player().getHealth());
         assertTrue(level.lives().isEmpty());
         assertEquals(1, new GameLevel(level.map()).lives().size());
+    }
+
+    @Test
+    void scoreIncludesTimeAndDamageAndResetsWithLevel() {
+        GameLevel level = new GameLevel(maze());
+        level.update(1.2f, 0, 0, false);
+        assertEquals(998, level.score());
+        level.player().takeDamage(1);
+        assertEquals(898, level.score());
+        GameLevel restart = new GameLevel(level.map());
+        assertEquals(1000, restart.score());
+        assertEquals(0f, restart.elapsedSeconds());
     }
 
     @Test

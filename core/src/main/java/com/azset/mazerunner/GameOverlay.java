@@ -1,6 +1,7 @@
 package com.azset.mazerunner;
 
 import com.azset.mazerunner.model.Player;
+import com.azset.mazerunner.ui.GameHud;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -18,6 +19,7 @@ final class GameOverlay implements Disposable {
     private final BitmapFont font = new BitmapFont();
     private final SpriteBatch batch;
     private final Texture pixel;
+    private final GameHud hud = new GameHud();
 
     GameOverlay(SpriteBatch batch) {
         this.batch = batch;
@@ -37,11 +39,13 @@ final class GameOverlay implements Disposable {
             line("[1]   Level 1          [2]   Level 2          [3]   Level 3", 265, 2, Color.WHITE);
             line("Find the exit. Collect the key if the door is locked.", 180, 1.4f, MUTED);
             line("WASD / arrows   Move       Shift   Sprint       Wheel   Zoom", 112, 1.3f, Color.WHITE);
-            line("Enter   Start level 1          Esc   Quit", 65, 1.3f, MINT);
+            line("Enter   Start level 1       R   Restart       Esc   Menu / Quit", 65, 1.3f, MINT);
         } else if (level.isComplete() || level.player().isDead()) {
             panel(0, 540);
             boolean won = level.isComplete();
             line(won ? "LEVEL COMPLETE" : "GAME OVER", 365, 3, won ? MINT : Color.SALMON);
+            line("Score   " + level.score() + "          Time   " + (int) level.elapsedSeconds() + "s",
+                    317, 1.5f, MUTED);
             if (won) {
                 line(number < MazeRunnerGame.LEVEL_COUNT ? "Enter   Next level" : "Enter   Level menu",
                         275, 1.8f, Color.WHITE);
@@ -50,9 +54,9 @@ final class GameOverlay implements Disposable {
         } else {
             panel(502, 38);
             String status = level.exitOpen() ? "Exit open" : "Find the key";
-            line("Level " + number + "       HP " + level.player().getHealth() + " / " + Player.MAX_HEALTH
-                    + "       " + status
-                    + "          R   Restart       Esc   Menu", 530, 1.3f, Color.WHITE);
+            hud.render(batch, 960, 540, level.player().getHealth(), Player.MAX_HEALTH,
+                    level.player().hasKey(), level.score(), level.elapsedSeconds());
+            line("Level " + number + "     " + status, 529, 1.3f, Color.WHITE);
         }
         batch.end();
     }
@@ -71,6 +75,7 @@ final class GameOverlay implements Disposable {
 
     @Override
     public void dispose() {
+        hud.dispose();
         font.dispose();
         pixel.dispose();
     }
