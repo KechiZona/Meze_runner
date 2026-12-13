@@ -1,10 +1,12 @@
 package com.azset.mazerunner;
 
-import com.azset.mazerunner.map.CircuitBoard;
-import com.azset.mazerunner.MazeRunnerGame.Mode;
-import com.azset.mazerunner.model.Player;
+import com.badlogic.gdx.Input.Keys;
+import com.badlogic.gdx.Preferences;
+import com.badlogic.gdx.InputAdapter;
+import com.badlogic.gdx.utils.viewport.FitViewport;
 import com.azset.mazerunner.ui.GameHud;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -14,63 +16,179 @@ import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Disposable;
 
-final class GameOverlay implements Disposable {
+final class GameOverlay extends InputAdapter implements Disposable {
     private static final Color MUTED=Color.valueOf("adbbd6"), DARK=Color.valueOf("0e192d"),
         RIM=Color.valueOf("293954"), BLUE=Color.valueOf("6083b8");
-    private static final int[] CARD_X={137,473,802};
+
     private final Matrix4 projection = new Matrix4().setToOrtho2D(0,0,960,540);
     private final BitmapFont font = GameHud.createFont(24);
     private final SpriteBatch batch;
-    private final CircuitBoard[] boards;
+
     private final Texture pixel;
     private final GameHud hud = new GameHud();
 
-    GameOverlay(SpriteBatch batch, CircuitBoard[] boards) {
+    GameOverlay(SpriteBatch batch) {
         this.batch = batch;
-        this.boards = boards;
+        prefs=Gdx.app.getPreferences("MazeRunner.local");
+        records=new RunRecords(prefs);
+        alias=RunRecords.playerName(prefs.getString("alias","CYAN_CORE"));
+        if(alias.isEmpty()) alias="CYAN_CORE";
+        progress=new Achievements(prefs,alias,records);
+        audio=new GameAudio(prefs);
+        open(Mode.MENU);
         Pixmap image = new Pixmap(1,1,Pixmap.Format.RGBA8888);
-        image.setColor(Color.WHITE);
-        image.fill();
-        pixel = new Texture(image);
-        image.dispose();
+        try {
+            image.setColor(Color.WHITE);
+            image.fill();
+            pixel = new Texture(image);
+        } finally {
+            image.dispose();
+        }
     }
 
-    int hit(float x, float y) {
-        float u=x*1254/960, v=(540-y)*627/540;
-        for(int i=0;i<boards.length;i++)
-            if(u>=CARD_X[i] && u<CARD_X[i]+315 && v>=186 && v<473) return i+1;
-        return 0;
+    static final int LEVEL = 3;
+    private enum Mode { MENU, PLAY, PAUSE, SETTINGS, RANKS, WON, LOST }
+    private Mode mode = Mode.MENU, settingsOrigin = Mode.MENU;
+    private final Preferences prefs;
+    private final RunRecords records;
+    private final GameAudio audio;
+    private String alias, draft;
+    private int windowWidth=1280, windowHeight=720;
+
+    boolean playing() { return mode==Mode.PLAY; }
+
+    private void open(Mode next) {
+        mode=next;
+        over=null;
+        showBadges=false;
+        age=0;
+        if(next==Mode.MENU || next==Mode.RANKS || (next==Mode.SETTINGS && settingsOrigin==Mode.MENU)) {
+            audio.music(GameAudio.Track.MENU);
+        } else if(next==Mode.PLAY) {
+            audio.music(GameAudio.Track.RUN);
+        } else if(next==Mode.PAUSE || next==Mode.SETTINGS) {
+            audio.music(GameAudio.Track.PAUSED);
+        } else {
+            audio.music(GameAudio.Track.SILENT);
+        }
+    }
+
+    void pauseRun() {
+        if(playing()) open(Mode.PAUSE);
+    }
+
+    private void start(Runnable restart) {
+        restart.run();
+        resetFeedback();
+        open(Mode.PLAY);
+    }
+
+    void resetFeedback() {
+        progress.start();
+        lastHp=0;
+        hadKey=false;
+        hpFlash=keyFlash=0;
+    }
+
+    @Override public boolean keyTyped(char ch) {
+        if(draft==null) return false;
+        if(ch=='\b' && !draft.isEmpty()) draft=draft.substring(0,draft.length()-1);
+        char c=Character.toUpperCase(ch);
+        if(draft.length()<12 && ((c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_')) draft+=c;
+        return true;
+    }
+
+    private boolean pressed(int key) { return Gdx.input.isKeyJustPressed(key); }
+
+    // Return true only for uninterrupted gameplay. Resume and start consume their input frame.
+    boolean handleInput(FitViewport viewport, Runnable restart) {
+        if(playing()) {
+            if(pressed(Keys.ESCAPE) || pressed(Keys.P)) {
+                pauseRun();
+                return false;
+            }
+            return true;
+        }
+        float u=(Gdx.input.getX()-viewport.getScreenX())*1254f/viewport.getScreenWidth();
+        float v=(Gdx.input.getY()-Gdx.graphics.getHeight()+viewport.getScreenY()+viewport.getScreenHeight())*627f/viewport.getScreenHeight();
+        Control[] controls=switch(mode) {
+            case MENU -> MENU_KEYS;
+            case PAUSE -> PAUSE_KEYS;
+            case SETTINGS -> OPTION_KEYS;
+            case WON, LOST -> END_KEYS;
+            case RANKS -> BACK_KEYS;
+            default -> throw new IllegalStateException();
+        };
+        over=null;
+        for(Control c:controls) if(c.contains(u,v)) over=c;
+        Control action=Gdx.input.isButtonJustPressed(Input.Buttons.LEFT)?over:null;
+        boolean esc=pressed(Keys.ESCAPE), enter=pressed(Keys.ENTER);
+        if(action!=null || esc || enter) audio.click();
+        switch(mode) {
+            case MENU -> {
+                if(esc || action==Control.EXIT) Gdx.app.exit();
+                else if(enter || action==Control.START) start(restart);
+                else if(pressed(Keys.L) || action==Control.RANK || action==Control.BADGES) {
+                    open(Mode.RANKS);
+                    showBadges=action==Control.BADGES;
+                } else if(action==Control.OPTIONS || pressed(Keys.N)) {
+                    settingsOrigin=Mode.MENU;
+                    open(Mode.SETTINGS);
+                    if(pressed(Keys.N)) draft="";
+                }
+            }
+            case PAUSE -> {
+                if(esc || enter || pressed(Keys.P) || action==Control.RESUME) open(Mode.PLAY);
+                else if(pressed(Keys.R) || action==Control.RESTART) start(restart);
+                else if(pressed(Keys.M) || action==Control.HOME) open(Mode.MENU);
+                else if(action==Control.PAUSE_OPTIONS) {
+                    settingsOrigin=Mode.PAUSE;
+                    open(Mode.SETTINGS);
+                }
+            }
+            case WON, LOST -> {
+                if(esc || action==Control.BACK) open(Mode.MENU);
+                else if(enter || pressed(Keys.R) || action==Control.PRIMARY) start(restart);
+            }
+            case RANKS -> {
+                if(esc || enter || pressed(Keys.L) || action==Control.RETURN) open(Mode.MENU);
+                else if(pressed(Keys.TAB) || action==Control.TAB) {
+                    showBadges=!showBadges;
+                    age=0;
+                }
+            }
+            case SETTINGS -> settingsInput(action,esc,enter);
+        }
+        return false;
+    }
+
+    private void settingsInput(Control action,boolean esc,boolean enter) {
+        if(draft!=null) {
+            if(esc || action==Control.DONE) draft=null;
+            else if((enter || action==Control.NAME) && !draft.isEmpty()) {
+                alias=draft;
+                prefs.putString("alias",alias).flush();
+                progress=new Achievements(prefs,alias,records);
+                draft=null;
+            }
+        } else if(esc || action==Control.DONE) open(settingsOrigin);
+        else if(settingsOrigin==Mode.MENU && (pressed(Keys.N) || action==Control.NAME)) draft="";
+        else if(action==Control.SFX) audio.toggleEffects();
+        else if(action==Control.MUSIC) audio.toggleMusic();
+        else if(action==Control.FULL) {
+            if(Gdx.graphics.isFullscreen()) Gdx.graphics.setWindowedMode(windowWidth,windowHeight);
+            else {
+                windowWidth=Gdx.graphics.getWidth();
+                windowHeight=Gdx.graphics.getHeight();
+                Gdx.graphics.setFullscreenMode(Gdx.graphics.getDisplayMode());
+            }
+        }
     }
 
     private void rect(float x,float y,float width,float height,Color color) {
         batch.setColor(color);
         batch.draw(pixel,x,y,width,height);
         batch.setColor(Color.WHITE);
-    }
-
-    private void select(int hovered,int selected) {
-        sheet(mainArt,true);
-        // Only the cards use the artwork. Keep the live board previews from the game.
-        for(int i=0;i<boards.length;i++) {
-            int x=CARD_X[i]+15;
-            // The sheet has a fixed green border on card one. Repaint all three rims.
-            int left=CARD_X[i], width=i==0?320:312;
-            Color edge=selected==i+1?GREEN:hovered==i+1?CYAN:MUTED;
-            box(left-3,184,width+6,295,INK);
-            cut(left,187,width,288,edge);
-            cut(left+8,195,width-16,272,Color.BLACK);
-            batch.draw(mainArt,(left+11)*960f/1254,540-464*540f/627,
-                    (width-22)*960f/1254,266*540f/627,left+12,828,width-24,259,false,false);
-            box(x,240,289,163,INK);
-            batch.draw(boards[i].texture,x*960f/1254,540-400*540f/627,288*960f/1254,157*540f/627);
-            if(selected==i+1) {
-                box(x,240,289,5,GREEN);
-                box(x,398,289,5,GREEN);
-                box(x,240,5,163,GREEN);
-                box(x+284,240,5,163,GREEN);
-            }
-        }
-        // START is already printed on the sheet.
     }
 
     private static final Color GOLD=Color.valueOf("ffda83"), CYAN=Color.valueOf("80f5ff"),
@@ -88,38 +206,20 @@ final class GameOverlay implements Disposable {
 
     // Coordinates relative to one half of a 1254 x 1254 sprite sheet, top-left origin.
     enum Control {
-        START(636,306,435,85), RANK(614,400,234,68), OPTIONS(868,400,240,68), EXIT(764,471,185,52),
+        START(636,306,435,85), RANK(614,400,234,68), OPTIONS(868,400,240,68), BADGES(615,476,319,49), EXIT(953,476,154,49), TAB(619,510,445,58),
         RESUME(650,238,408,84), RESTART(650,330,408,86), HOME(650,420,408,85),
         MUSIC(599,257,481,52), SFX(599,312,481,52), FULL(599,367,481,52), DONE(651,435,409,72),
         PRIMARY(534,364,305,85), BACK(869,364,247,85), RETURN(185,510,304,58),
-        NAME(599,195,481,55), LAUNCH(631,490,327,72), CANCEL(305,490,286,72), PAUSE_OPTIONS(494,545,266,50);
+        NAME(599,195,481,55), PAUSE_OPTIONS(494,545,266,50);
         final int x,y,w,h;
         Control(int x,int y,int w,int h) { this.x=x;this.y=y;this.w=w;this.h=h; }
         boolean contains(float u,float v) {return u>=x && u<x+w && v>=y && v<y+h;}
     }
-    private static final Control[] MENU_KEYS={Control.START,Control.RANK,Control.OPTIONS,Control.EXIT};
+    private static final Control[] MENU_KEYS={Control.START,Control.RANK,Control.OPTIONS,Control.BADGES,Control.EXIT};
     private static final Control[] PAUSE_KEYS={Control.RESUME,Control.RESTART,Control.HOME,Control.PAUSE_OPTIONS};
     private static final Control[] OPTION_KEYS={Control.NAME,Control.MUSIC,Control.SFX,Control.FULL,Control.DONE};
-    private static final Control[] SELECT_KEYS={Control.LAUNCH,Control.CANCEL};
     private static final Control[] END_KEYS={Control.PRIMARY,Control.BACK};
-    private static final Control[] BACK_KEYS={Control.RETURN};
-    private static final Control[] NONE={};
-
-    Control buttonAt(Mode mode,float x,float y) {
-        Control[] active=switch(mode) {
-            case MENU -> MENU_KEYS;
-            case SELECT -> SELECT_KEYS;
-            case PAUSE -> PAUSE_KEYS;
-            case SETTINGS -> OPTION_KEYS;
-            case WON,LOST -> END_KEYS;
-            case RANKS -> BACK_KEYS;
-            default -> NONE;
-        };
-        over=null;
-        for(Control c:active) if(c.contains(x*1254/960, (540-y)*627/540)) over=c;
-        return over;
-    }
-
+    private static final Control[] BACK_KEYS={Control.RETURN,Control.TAB};
     private void sheet(Texture image, boolean lower) {
         batch.draw(image,0,0,960,540,0,lower?630:0,1254,624,false,false);
     }
@@ -186,27 +286,30 @@ final class GameOverlay implements Disposable {
         lettering(text,x+w/2,y+h/2-4,scale,h>=70?4:3,scale/2,2,INK);
     }
 
-    private void stats(GameLevel level,int number,boolean won) {
+    private void stats(int score,float elapsed,boolean won) {
         sheet(resultArt,!won);
         Color accent=won?GREEN:CORAL;
         String heading=won?"SYSTEM INFECTED":"VIRUS CAUGHT";
         int width=won?7:8;
         lettering(heading,829,222,width,7,4,3,Color.BLACK);
         lettering(heading,829,216,width,7,4,3,accent);
-        int seconds=(int)level.elapsedSeconds();
-        lettering(String.format(java.util.Locale.ROOT,"SCORE  %04d",level.score()),664,302,4,3,1,0,Color.WHITE);
+        int seconds=(int)elapsed;
+        lettering(String.format(java.util.Locale.ROOT,"SCORE  %04d",score),664,302,4,3,1,0,Color.WHITE);
         lettering(String.format(java.util.Locale.ROOT,"TIME  %02d:%02d",seconds/60,seconds%60),989,302,4,3,1,0,Color.WHITE);
-        button(Control.PRIMARY,won?(number==boards.length?"TOP 10":"NEXT LEVEL"):"RETRY",accent);
+        button(Control.PRIMARY,"RESTART",accent);
         button(Control.BACK,"MENU",BLUE);
+        resultEffects(won);
     }
 
     private void ranks(RunRecords records) {
         sheet(ranksArt,false);
         // Redraw the table body from local records, including unused rows.
-        box(575,175,536,370,INK);
+        box(575,175,536,371,INK);
+        box(570,495,547,74,INK);
         for(int i=0;i<10;i++) {
-            int y=194+37*i;
-            if(i%2==1) box(575,y-18,536,36,RIM);
+            int y=191+31*i;
+            if(i%2==1) box(575,y-15,536,30,RIM);
+            if(i<records.best.size() && records.best.get(i).name().equalsIgnoreCase(alias)) box(575,y-15,536,30,TEAL);
             Color badge=i==0?GOLD:i==1?Color.LIGHT_GRAY:i==2?Color.valueOf("edaa76"):MUTED;
             cut(602,y-13,66,26,badge);
             type(i==9?"10":"0"+(i+1),635,y,3,INK);
@@ -216,7 +319,7 @@ final class GameOverlay implements Disposable {
             }
             RunRecords.Run run=records.best.get(i);
             type(run.name(),794,y,run.name().length()>10?2:3,LIGHT);
-            type("0"+run.level(),942,y,3,LIGHT);
+            type(run.level()==0?"--":"0"+run.level(),942,y,3,LIGHT);
             type(String.format(java.util.Locale.ROOT,"%04d",run.score()),1051,y,3,LIGHT);
         }
     }
@@ -228,8 +331,8 @@ final class GameOverlay implements Disposable {
         type("PLAYER",671,223,4,LIGHT);
         cut(751,200,219,46,RIM);
         type(editing?(draft.isEmpty()?"_":draft):alias,860,223,3,editing?GREEN:Color.WHITE);
-        cut(981,200,100,46,GREEN);
-        type(editing?"SAVE":"EDIT",1031,223,3,INK);
+        cut(981,200,100,46,settingsOrigin==Mode.PAUSE?MUTED:GREEN);
+        type(settingsOrigin==Mode.PAUSE?"---":editing?"SAVE":"EDIT",1031,223,3,INK);
         for(Control c:OPTION_KEYS) {
             if(c==Control.DONE || c==Control.NAME) continue;
             int y=c.y+26;
@@ -244,38 +347,181 @@ final class GameOverlay implements Disposable {
         button(Control.DONE,editing?"CANCEL":"BACK",editing?BLUE:GREEN);
     }
 
-    void draw(GameLevel level,int number,int hovered,int selected,Mode mode,RunRecords records,GameAudio audio,String alias,String draft) {
+    void draw(int hp,int maxHealth,boolean key,int score,float seconds,boolean dead,boolean won) {
+        float dt=Math.min(.1f,Gdx.graphics.getDeltaTime());
+        clock+=dt;
+        age+=dt;
+        if(playing()) {
+            if(lastHp>hp) {
+                hpFlash=-.7f;
+                audio.damage();
+            } else hpFlash=Math.min(0,hpFlash+dt);
+            if(key && !hadKey) {
+                keyFlash=.9f;
+                audio.key();
+            } else keyFlash=Math.max(0,keyFlash-dt);
+            hadKey=key;
+            lastHp=hp;
+            progress.observe(LEVEL,key,hp<maxHealth,won,score,seconds);
+            if(won || dead) {
+                open(won?Mode.WON:Mode.LOST);
+                if(won) records.add(alias,score,LEVEL);
+                audio.finish(won);
+            }
+        }
         batch.setProjectionMatrix(projection);
         batch.begin();
         switch(mode) {
-            case MENU -> sheet(mainArt,false);
-            case SELECT -> select(hovered,selected);
+            case MENU -> animatedMenu();
             case SETTINGS -> settings(audio,alias,draft);
-            case RANKS -> ranks(records);
+            case RANKS -> {
+                if (showBadges) achievements();
+                else ranks(records);
+                button(Control.TAB,showBadges ? "TOP 10" : "ACHIEVEMENTS",BLUE);
+            }
             case PAUSE -> {
                 sheet(pauseArt,false);
                 button(Control.PAUSE_OPTIONS,"SETTINGS",BLUE);
             }
-            case WON,LOST -> stats(level,number,mode==Mode.WON);
+            case WON,LOST -> stats(score,seconds,mode==Mode.WON);
             case PLAY -> {
-                CircuitBoard board=boards[number-1];
                 rect(0,492,960,48,DARK);
-                rect(0,492,960,2,board.accent);
-                hud.render(batch,960,540,level.player().getHealth(),Player.MAX_HEALTH,
-                        level.player().hasKey(),level.score(),level.elapsedSeconds());
-                String notice=level.lifeNotice();
-                if(!notice.isEmpty()) {
-                    Color tint=notice.startsWith("-")?CORAL:notice.startsWith("TRAP")?GOLD:GREEN;
-                    label(notice,20,485,180,.78f,tint,Align.left);
-                }
-                label("0"+number+"   "+board.name+"    /    "+(level.exitOpen()?"Capture CPU":"Find CPU key"),
-                        0,524,960,.78f,board.accent,Align.center);
+                rect(0,492,960,2,CYAN);
+                hud.render(batch,960,540,hp,maxHealth,key,score,seconds);
+                hudEffects();
+                label(key?"03   /   Reach the exit":"03   /   Find the key",0,524,960,.78f,CYAN,Align.center);
             }
         }
+        if(mode!=Mode.PLAY) lights();
         if(over!=null) {
             box(over.x,over.y,over.w,over.h,new Color(1,1,1,.14f));
         }
         batch.end();
+    }
+
+    private static final Color TEAL=Color.valueOf("165855"), PANEL=Color.valueOf("19253b");
+    private static final String[] TITLES={"FIRST INFECTION","SPEED VIRUS","UNTOUCHABLE","KEY HUNTER","SYSTEM MASTER","HIGH SCORE"};
+    private static final String[] RULES={"WIN A RUN","WIN UNDER 30S","TAKE NO DAMAGE","COLLECT 10 KEYS","WIN 3 RUNS","BEAT 950 POINTS"};
+    private static final Color[] TINTS={CYAN,GOLD,CORAL,GOLD,GREEN,CYAN};
+    private static Texture icon(String name) {
+        return new Texture(Gdx.files.internal("maze_runner_sprites/assets/"+name+".png"));
+    }
+    private final Texture[] icons={icon("player"),icon("powerup"),icon("hud_heart_full"),
+        icon("key"),icon("tile_exit_open"),icon("life_pickup")};
+    private final Color glow=new Color();
+    private Achievements progress;
+    private float age,clock,hpFlash,keyFlash,boot;
+    private boolean showBadges,hadKey;
+    private int lastHp;
+
+    private void lights() {
+        for(int i=0;i<11;i++) {
+            int x=148+96*i,y=108;
+            float a=.5f+.5f*(float)Math.sin(clock*4-i*.75);
+            box(x-5,y-3,28,10,glow.set(GREEN).mul(1,1,1,.18f*a));
+            box(x,y,18,4,glow.set(GREEN).mul(1,1,1,a));
+        }
+    }
+
+    private void animatedMenu() {
+        sheet(mainArt,false);
+        button(Control.START,"START",GREEN);
+        button(Control.RANK,"TOP 10",BLUE);
+        button(Control.OPTIONS,"SETTINGS",BLUE);
+        // Move just the virus region of the original title sheet.
+        int dy=(int)(8*Math.sin(clock*3));
+        spriteStrip(201,133,241,158,dy);
+        spriteStrip(254,291,122,30,dy);
+        for(int i=0;i<6;i++) {
+            float phase=(clock*.85f+i*.17f)%1;
+            box(268+i*12,379-(int)(phase*61),7,7,glow.set(GREEN).mul(1,1,1,1-phase));
+        }
+        box(744,470,231,62,INK);
+        button(Control.BADGES,"ACHIEVEMENTS",GREEN);
+        button(Control.EXIT,"EXIT",BLUE);
+        boot=Math.min(1,boot+Gdx.graphics.getDeltaTime()*.65f);
+        if(boot<1) {
+            cut(342,551,570,57,INK);
+            type(boot<.5f?"CONNECTING TO SYSTEM":"INJECTING VIRUS",627,570,3,CYAN);
+            for(int i=0;i<26;i++) box(371+20*i,588,14,8,i<boot*26 ? GREEN : RIM);
+        }
+    }
+
+    private void spriteStrip(int x,int y,int w,int h,int dy) {
+        box(x,y,w,h,INK);
+        batch.draw(mainArt,x*960f/1254,540-(y+h+dy)*540f/624,w*960f/1254,h*540f/624,x,y,w,h,false,false);
+    }
+
+    private void achievements() {
+        sheet(ranksArt,false);
+        box(115,126,1022,444,INK);
+        box(152,557,386,19,INK);
+        box(544,130,592,440,INK);
+        lettering("ACHIEVEMENTS",373,161,6,5,3,2,LIGHT);
+        type(alias+"   "+Integer.bitCount(progress.badges())+" OF 6",912,161,3,GOLD);
+        for(int i=0;i<6;i++) {
+            int x=129+(i%3)*335,y=199+(i/3)*135;
+            boolean done=(progress.badges() & (1<<i))!=0;
+            Color tint=done ? TINTS[i] : MUTED;
+            cut(x,y,320,122,done?tint:RIM);
+            cut(x+3,y+3,314,116,PANEL);
+            cut(x+13,y+26,68,68,INK);
+            int bob=done?(int)(3*Math.sin(age*3+i)):0;
+            batch.setColor(1,1,1,done?1:.45f);
+            batch.draw(icons[i],(x+19)*960f/1254,540-(y+88+bob)*540f/627,56*960f/1254,56*540f/627);
+            batch.setColor(Color.WHITE);
+            lettering(TITLES[i],x+198,y+30,TITLES[i].length()>12?2:3,3,1,1,done?LIGHT:MUTED);
+            type(RULES[i],x+198,y+62,2,MUTED);
+            String status=done?"UNLOCKED":i==3?progress.keys+" OF 10":i==4?progress.wins+" OF 3":"LOCKED";
+            type(status,x+198,y+91,2,done?GREEN:GOLD);
+            int total=i==3 ? 10 : i==4 ? 3 : 1;
+            int count=done ? total : i==3 ? progress.keys : i==4 ? progress.wins : 0;
+            box(x+94,y+106,202,4,RIM);
+            box(x+94,y+106,(int)(202*Math.min(1,age*3)*count/total),4,tint);
+        }
+        String best=progress.fastest==0?"--:--":String.format(java.util.Locale.ROOT,"%02d:%02d",
+                progress.fastest/60000,progress.fastest/1000%60);
+        type("WINS "+progress.wins+"    KEYS "+progress.keys+"    BEST "+progress.high+"    FASTEST "+best,627,480,3,CYAN);
+        button(Control.RETURN,"BACK",GREEN);
+    }
+
+    private void hudEffects() {
+        if(hpFlash!=0) {
+            Color c=hpFlash<0 ? CORAL : GREEN;
+            float a=Math.abs(hpFlash);
+            rect(9,497,105,39,glow.set(c).mul(1,1,1,a*.48f));
+            rect(9,494,105*a/.7f,3,c);
+        }
+        if(keyFlash>0) {
+            rect(117,497,111,39,glow.set(GOLD).mul(1,1,1,keyFlash*.36f));
+            for(int i=0;i<10;i++) {
+                float radius=(1-keyFlash)*39;
+                rect(172+radius*(float)Math.cos(i*.628),515+radius*.5f*(float)Math.sin(i*.628),4,4,GOLD);
+            }
+        }
+    }
+
+    private void resultEffects(boolean won) {
+        if(won) {
+            for(int i=0;i<28;i++) {
+                int x=140+(i*113)%360,y=144+(int)((age*85+i*61)%340);
+                box(x,y,6,8,i%3==0 ? GOLD : GREEN);
+            }
+            if(progress.newRecord) type("NEW HIGH SCORE",830,157,3,(int)(age*3)%2==0?GOLD:LIGHT);
+            if(progress.unlocked!=0) {
+                int n=(int)(age/2)%Integer.bitCount(progress.unlocked);
+                int bits=progress.unlocked;
+                while(n-->0) bits &= bits-1;
+                type("UNLOCKED: "+TITLES[Integer.numberOfTrailingZeros(bits)],827,481,3,GOLD);
+            }
+        } else {
+            float a=.5f+.5f*(float)Math.sin(age*9);
+            for(int i=0;i<4;i++) {
+                int r=23+i*9;
+                box(257-r,195-r,2*r,2*r,glow.set(CORAL).mul(1,1,1,a*.12f));
+            }
+            box(566,267,515,4,glow.set(CORAL).mul(1,1,1,a));
+        }
     }
 
     private void label(String text,int x,int y,int width,float scale,Color color,int align) {
@@ -285,6 +531,8 @@ final class GameOverlay implements Disposable {
     }
 
     @Override public void dispose() {
+        audio.dispose();
+        for(Texture icon:icons) icon.dispose();
         mainArt.dispose(); resultArt.dispose(); pauseArt.dispose(); ranksArt.dispose();
         hud.dispose();
         font.dispose();

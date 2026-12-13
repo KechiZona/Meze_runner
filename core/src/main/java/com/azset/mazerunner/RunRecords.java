@@ -15,13 +15,27 @@ final class RunRecords {
         this.prefs = prefs;
         boolean changed = false;
         for (int i = 0; i < LIMIT; i++) {
-            if (!prefs.contains("score" + i)) continue;
-            Run run = new Run(prefs.getString("player" + i), prefs.getInteger("score" + i),
-                prefs.getInteger("board" + i));
-            offer(run);
-            if (i >= best.size() || !run.equals(best.get(i))) changed = true;
+            if (!prefs.contains("score"+i) && !prefs.contains("player"+i) && !prefs.contains("board"+i)) continue;
+            try {
+                if (!prefs.contains("score"+i) || !prefs.contains("player"+i)) {
+                    changed = true;
+                    continue;
+                }
+                int board = prefs.contains("board"+i) ? prefs.getInteger("board"+i) : 0;
+                Run run = new Run(prefs.getString("player"+i), prefs.getInteger("score"+i), board);
+                offer(run);
+                if (i >= best.size() || !run.equals(best.get(i))) changed = true;
+            } catch (NumberFormatException | ClassCastException malformed) {
+                changed = true;
+            }
         }
         if (changed) save();
+    }
+
+    static String playerName(String raw) {
+        if (raw == null) return "";
+        String name = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        return name.matches("[A-Z0-9_]{1,12}") ? name : "";
     }
 
     void add(String name, int score, int level) {
@@ -29,8 +43,8 @@ final class RunRecords {
     }
 
     private boolean offer(Run run) {
-        String name = run.name().trim();
-        if (name.isEmpty()) return false;
+        String name = playerName(run.name());
+        if (name.isEmpty() || run.score()<0 || run.level()<0 || run.level()>3) return false;
         for (int i = 0; i < best.size(); i++) {
             Run old = best.get(i);
             if (!old.name().equalsIgnoreCase(name)) continue;

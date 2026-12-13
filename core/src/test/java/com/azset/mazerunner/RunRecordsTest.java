@@ -59,4 +59,32 @@ class RunRecordsTest {
         assertEquals("P1", saved.get(9).name());
         assertEquals(10, saved.stream().map(Run::name).distinct().count());
     }
+
+    @Test void damagedSlotsDoNotHideLaterResults() {
+        data.put("player0","BAD");
+        data.put("score0","not-a-number");
+        data.put("score1",820);
+        data.put("player2"," ");
+        data.put("score2",710);
+        data.put("player3","NEG");
+        data.put("score3",-3);
+        data.put("player6"," player ");
+        data.put("score6",650);
+        data.put("player9","FEXI");
+        data.put("score9",900);
+        data.put("board9",3);
+        var expected=List.of(new Run("FEXI",900,3),new Run("PLAYER",650,0));
+        assertEquals(expected,new RunRecords(prefs).best);
+        assertEquals(expected,new RunRecords(prefs).best);
+        assertEquals(1,writes);
+    }
+
+    @Test void emptyAndInvalidNamesStayOutOfLeaderboard() {
+        RunRecords records=new RunRecords(prefs);
+        records.add(null,20,3);
+        records.add("  ",300,3);
+        records.add("this_name_is_far_too_long",400,3);
+        assertTrue(records.best.isEmpty());
+        assertEquals(0,writes);
+    }
 }

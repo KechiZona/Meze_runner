@@ -10,28 +10,101 @@ import java.nio.ByteOrder;
 
 /** Short, original chip tones generated once at startup. */
 final class GameAudio implements Disposable {
+    enum Track { SILENT, MENU, RUN, PAUSED }
+    private enum Cue { MENU, RUN, CLICK, VICTORY, FAILURE, KEY, HIT }
+    private final java.util.EnumMap<Cue, Sound> sounds = new java.util.EnumMap<>(Cue.class);
     private final Preferences prefs;
-    private final Sound menu, run, click, victory, failure, key, heal, hit;
+    private Track requested = Track.SILENT;
     private Sound current;
     private long loopId = -1;
-    private float volume;
-    private GameLevel last;
-    private int lives, hp;
-    private boolean hasKey;
+    private boolean paused;
     boolean effectsOn, musicOn;
 
     GameAudio(Preferences prefs) {
         this.prefs=prefs;
-        menu=load(ChipTrack.compose(false));
-        run=load(ChipTrack.compose(true));
-        key=tone(.075,659,988,1319);
-        heal=tone(.085,523,659,784,1047);
-        hit=tone(.065,196,123,82);
-        click=tone(.05,660,880);
-        victory=tone(.13,392,494,587,784);
-        failure=tone(.15,294,220,147,73);
         effectsOn=prefs.getBoolean("effects",true);
         musicOn=prefs.getBoolean("music",true);
+        if (Gdx.audio == null) return;
+        try {
+            sounds.put(Cue.CLICK,tone(.05,660,880));
+            sounds.put(Cue.KEY,tone(.075,659,988,1319));
+            sounds.put(Cue.HIT,tone(.065,196,123,82));
+            sounds.put(Cue.VICTORY,tone(.13,392,494,587,784));
+            sounds.put(Cue.FAILURE,tone(.15,294,220,147,73));
+            sounds.put(Cue.MENU,load(ChipTrack.compose(false)));
+            sounds.put(Cue.RUN,load(ChipTrack.compose(true)));
+        } catch (RuntimeException | LinkageError error) {
+            unavailable(error);
+        }
+    }
+
+    private void unavailable(Throwable error) {
+        dispose();
+        if(Gdx.app!=null) Gdx.app.log("Maze Runner","Audio unavailable",error);
+    }
+
+    void music(Track next) {
+        requested=next;
+        Sound target=!musicOn || next==Track.SILENT ? null :
+                sounds.get(next==Track.MENU ? Cue.MENU : Cue.RUN);
+        try {
+            if(current!=target) {
+                if(current!=null && loopId>=0) current.stop(loopId);
+                current=null;
+                loopId=-1;
+                paused=false;
+                if(target!=null && next!=Track.PAUSED) {
+                    loopId=target.loop(next==Track.MENU ? .37f : .42f);
+                    if(loopId>=0) current=target;
+                }
+            }
+            if(current!=null && paused!=(next==Track.PAUSED)) {
+                paused=next==Track.PAUSED;
+                if(paused) current.pause(loopId);
+                else current.resume(loopId);
+            }
+        } catch (RuntimeException | LinkageError error) {
+            unavailable(error);
+        }
+    }
+
+    void toggleMusic() {
+        musicOn=!musicOn;
+        music(requested);
+        prefs.putBoolean("music",musicOn).flush();
+    }
+
+    void toggleEffects() {
+        effectsOn=!effectsOn;
+        prefs.putBoolean("effects",effectsOn).flush();
+    }
+
+    private void play(Cue cue,float gain) {
+        Sound sound=sounds.get(cue);
+        if(!effectsOn || sound==null) return;
+        try {
+            sound.play(gain);
+        } catch (RuntimeException | LinkageError error) {
+            unavailable(error);
+        }
+    }
+
+    void click() { play(Cue.CLICK,.4f); }
+    void key() { play(Cue.KEY,.52f); }
+    void damage() { play(Cue.HIT,.68f); }
+    void finish(boolean won) { play(won?Cue.VICTORY:Cue.FAILURE,.65f); }
+
+    @Override public void dispose() {
+        current=null;
+        loopId=-1;
+        for(Sound sound:sounds.values()) {
+            try {
+                sound.dispose();
+            } catch (RuntimeException | LinkageError error) {
+                if(Gdx.app!=null) Gdx.app.log("Maze Runner","Audio disposal failed",error);
+            }
+        }
+        sounds.clear();
     }
 
     private static Sound tone(double length, int... notes) {
@@ -65,50 +138,5 @@ final class GameAudio implements Disposable {
         } finally {
             soundFile.delete();
         }
-    }
-
-    void update(MazeRunnerGame.Mode mode, GameLevel level) {
-        boolean playing=mode==MazeRunnerGame.Mode.PLAY;
-        boolean result=mode==MazeRunnerGame.Mode.WON || mode==MazeRunnerGame.Mode.LOST;
-        boolean inRun=playing || mode==MazeRunnerGame.Mode.PAUSE ||
-                (level!=null && mode.name().equals("SETTINGS"));
-        Sound next=!musicOn || result ? null : (inRun ? run : menu);
-        float gain=inRun ? (playing ? .42f : .11f) : .37f;
-        if(next!=current) {
-            if(current!=null) current.stop();
-            current=next;
-            if(current!=null) loopId=current.loop(gain);
-        } else if(current!=null && volume!=gain && loopId>=0) {
-            current.setVolume(loopId,gain);
-        }
-        volume=gain;
-        if(level!=null) {
-            int remaining=level.lives().size(), health=level.player().getHealth();
-            boolean unlocked=level.player().hasKey();
-            if(level==last && effectsOn && playing) {
-                if(!hasKey && unlocked) key.play(.52f);
-                if(remaining<lives) heal.play(.52f);
-                if(health<hp) hit.play(.68f);
-            }
-            hp=health;
-            lives=remaining;
-            hasKey=unlocked;
-        }
-        last=level;
-    }
-
-    void toggleMusic() {
-        musicOn=!musicOn;
-        prefs.putBoolean("music",musicOn).flush();
-    }
-    void toggleEffects() {
-        effectsOn=!effectsOn;
-        prefs.putBoolean("effects",effectsOn).flush();
-    }
-    void click() { if(effectsOn) click.play(.4f); }
-    void finish(boolean won) { if(effectsOn) (won?victory:failure).play(.65f); }
-    public void dispose() {
-        menu.dispose(); run.dispose(); click.dispose(); victory.dispose(); failure.dispose();
-        key.dispose(); heal.dispose(); hit.dispose();
     }
 }
