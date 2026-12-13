@@ -5,6 +5,11 @@ import java.util.Iterator;
 
 public class KeyCollision {
 
+    public static boolean touches(Player p, float x, float y, float w, float h) {
+        return p.getX() <= x + w && p.getX() + p.getWidth() >= x
+            && p.getY() <= y + h && p.getY() + p.getHeight() >= y;
+    }
+
     public static void checkCollisions(
             Player player,
             KeyManager keyManager) {
@@ -20,13 +25,11 @@ public class KeyCollision {
 
             Key key = iterator.next();
 
-            if (player.getHitbox().overlaps(key.getHitbox())) {
+            if (touches(player, key.getX(), key.getY(), key.getWidth(), key.getHeight())) {
 
                 player.collectKey();
 
                 iterator.remove();
-
-                System.out.println("KEY COLLECTED!");
 
                 break;
             }

@@ -26,7 +26,8 @@ public class MazeRunnerGame extends Game {
     private final CircuitBoard[] boards = new CircuitBoard[LEVEL_COUNT];
     private final Vector2 cursor = new Vector2();
     private float zoom = 1;
-    private int hovered;
+    private int hovered, selected = 1;
+    private String draft;
     private SpriteBatch batch;
     private Texture playerTexture;
     private EnemyRenderer enemyRenderer;
@@ -52,6 +53,16 @@ public class MazeRunnerGame extends Game {
         overlay = new GameOverlay(batch, boards);
         Gdx.input.setInputProcessor(new InputAdapter() {
             @Override
+            public boolean keyTyped(char ch) {
+                if (draft == null) return false;
+                if (ch == '\b' && !draft.isEmpty()) draft = draft.substring(0, draft.length()-1);
+                char c = Character.toUpperCase(ch);
+                if (draft.length()<12 && ((c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_'))
+                    draft += c;
+                return true;
+            }
+
+            @Override
             public boolean scrolled(float amountX, float amountY) {
                 if(mode!=Mode.PLAY) return false;
                 zoom = MathUtils.clamp(zoom + amountY * 0.1f, 0.45f, 1f);
@@ -75,8 +86,10 @@ public class MazeRunnerGame extends Game {
         return Gdx.input.isKeyPressed(key) || Gdx.input.isKeyPressed(alternate) ? 1 : 0;
     }
 
-    enum Mode { MENU, PLAY, PAUSE, WON, LOST, RANKS }
+    enum Mode { MENU, SELECT, SETTINGS, PLAY, PAUSE, WON, LOST, RANKS }
     private Mode mode = Mode.MENU;
+    private Mode settingsOrigin = Mode.MENU;
+    private int windowWidth=1280, windowHeight=720;
     private RunRecords records;
     private GameAudio audio;
     private com.badlogic.gdx.Preferences prefs;
@@ -84,17 +97,11 @@ public class MazeRunnerGame extends Game {
 
     private boolean pressed(int key) { return Gdx.input.isKeyJustPressed(key); }
 
-    private void changeName() {
-        Gdx.input.getTextInput(new com.badlogic.gdx.Input.TextInputListener() {
-            public void input(String value) {
-                String clean=value.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9_]","");
-                if (!clean.isEmpty()) {
-                    alias=clean.substring(0,Math.min(clean.length(),12));
-                    prefs.putString("alias",alias).flush();
-                }
-            }
-            public void canceled() {}
-        },"Player name (A-Z, 0-9, _)",alias,"CYAN_CORE");
+    private void saveName() {
+        if (draft.isEmpty()) return;
+        alias = draft;
+        prefs.putString("alias",alias).flush();
+        draft = null;
     }
 
     private void menu() {
@@ -106,31 +113,61 @@ public class MazeRunnerGame extends Game {
         cursor.set(Gdx.input.getX()-viewport.getScreenX(),
                 Gdx.graphics.getHeight()-Gdx.input.getY()-viewport.getScreenY());
         cursor.scl(960f/viewport.getScreenWidth(),540f/viewport.getScreenHeight());
-        hovered = mode==Mode.MENU ? overlay.hit(cursor.x,cursor.y) : 0;
+        hovered = mode==Mode.SELECT ? overlay.hit(cursor.x,cursor.y) : 0;
         GameOverlay.Control button=overlay.buttonAt(mode,cursor.x,cursor.y);
         GameOverlay.Control action=Gdx.input.isButtonJustPressed(Buttons.LEFT)?button:null;
         boolean esc=pressed(Keys.ESCAPE), enter=pressed(Keys.ENTER);
+        if (draft != null) {
+            if (esc || action==GameOverlay.Control.DONE) draft=null;
+            else if (enter || action==GameOverlay.Control.NAME) saveName();
+            return;
+        }
         if(action!=null || esc || enter || pressed(Keys.P) || pressed(Keys.R)) audio.click();
         if(action==GameOverlay.Control.RETURN || action==GameOverlay.Control.BACK || action==GameOverlay.Control.HOME) {
             menu();
             return;
         }
+        if(action==GameOverlay.Control.OPTIONS || action==GameOverlay.Control.PAUSE_OPTIONS) {
+            settingsOrigin=mode;
+            mode=Mode.SETTINGS;
+            return;
+        }
         switch(mode) {
+            case SETTINGS -> {
+                if(esc || action==GameOverlay.Control.DONE) mode=settingsOrigin;
+                else if(pressed(Keys.N) || action==GameOverlay.Control.NAME) draft="";
+                else if(action==GameOverlay.Control.SFX) audio.toggleEffects();
+                else if(action==GameOverlay.Control.MUSIC) audio.toggleMusic();
+                else if(action==GameOverlay.Control.FULL) {
+                    if(Gdx.graphics.isFullscreen()) Gdx.graphics.setWindowedMode(windowWidth,windowHeight);
+                    else {
+                        windowWidth=Gdx.graphics.getWidth();
+                        windowHeight=Gdx.graphics.getHeight();
+                        Gdx.graphics.setFullscreenMode(Gdx.graphics.getDisplayMode());
+                    }
+                }
+            }
             case MENU -> {
-                if(esc) Gdx.app.exit();
+                if(esc || action==GameOverlay.Control.EXIT) Gdx.app.exit();
+                else if(enter || action==GameOverlay.Control.START) mode=Mode.SELECT;
                 else if(pressed(Keys.L) || action==GameOverlay.Control.RANK) mode=Mode.RANKS;
-                else if(pressed(Keys.N) || action==GameOverlay.Control.NAME) changeName();
-                else if(hovered>0 && Gdx.input.isButtonJustPressed(Buttons.LEFT)) start(hovered);
-                else if(enter) start(1);
                 else for(int i=1;i<=LEVEL_COUNT;i++) if(pressed(Keys.NUM_0+i)) start(i);
+            }
+            case SELECT -> {
+                if(esc || action==GameOverlay.Control.CANCEL) menu();
+                else if(enter || action==GameOverlay.Control.LAUNCH) start(selected);
+                else if(hovered>0 && Gdx.input.isButtonJustPressed(Buttons.LEFT)) {
+                    selected=hovered;
+                    audio.click();
+                } else if(pressed(Keys.LEFT)) selected=Math.max(1,selected-1);
+                else if(pressed(Keys.RIGHT)) selected=Math.min(LEVEL_COUNT,selected+1);
+                else for(int i=1;i<=LEVEL_COUNT;i++) if(pressed(Keys.NUM_0+i)) selected=i;
             }
             case RANKS -> { if(esc || enter || pressed(Keys.L)) menu(); }
             case PAUSE -> {
                 if(esc || enter || pressed(Keys.P) || action==GameOverlay.Control.RESUME) mode=Mode.PLAY;
                 else if(pressed(Keys.R) || action==GameOverlay.Control.RESTART) start(number);
                 else if(pressed(Keys.M)) menu();
-                else if(action==GameOverlay.Control.SFX) audio.toggleEffects();
-                else if(action==GameOverlay.Control.MUSIC) audio.toggleMusic();
             }
             case WON, LOST -> {
                 if(esc) menu();
@@ -161,12 +198,13 @@ public class MazeRunnerGame extends Game {
     @Override
     public void render() {
         handleInput();
+        audio.update(mode,level);
         ScreenUtils.clear(0.035f, 0.055f, 0.105f, 1);
         viewport.apply();
         if (mode==Mode.PLAY) {
             drawWorld();
         }
-        overlay.draw(level,number,hovered,mode,records,audio,alias);
+        overlay.draw(level,number,hovered,selected,mode,records,audio,alias,draft);
     }
 
     private void drawWorld() {

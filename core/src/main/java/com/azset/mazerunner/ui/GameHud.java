@@ -14,6 +14,10 @@ public class GameHud implements Disposable {
     private final BitmapFont font;
     private final GlyphLayout layout = new GlyphLayout();
 
+    private int lastHealth=-1, lastMax=-1, lastTime=-1, lastScore=-1;
+    private boolean lastKey;
+    private String leftHud, rightHud;
+
     public GameHud() {
         font = createFont(20);
     }
@@ -54,29 +58,24 @@ public class GameHud implements Disposable {
             float elapsedSeconds) {
 
         int totalSeconds = Math.max(0, (int) elapsedSeconds);
-        int minutes = totalSeconds / 60;
-        int seconds = totalSeconds % 60;
-
-        String leftHud = String.format(
-                "HP: %d/%d   KEY: %s",
-                Math.max(0, health),
-                maxHealth,
-                hasKey ? "YES" : "NO"
-        );
-
-        String rightHud = String.format(
-                "SCORE: %04d   TIME: %02d:%02d",
-                Math.max(0, score),
-                minutes,
-                seconds
-        );
+        if (health!=lastHealth || maxHealth!=lastMax || hasKey!=lastKey || leftHud==null) {
+            leftHud = "HP: " + Math.max(0, health) + "/" + maxHealth + "   KEY: " + (hasKey?"YES":"NO");
+            lastHealth=health;
+            lastMax=maxHealth;
+            lastKey=hasKey;
+        }
+        if (totalSeconds!=lastTime || score!=lastScore) {
+            rightHud = String.format(java.util.Locale.ROOT, "SCORE: %04d   TIME: %02d:%02d",
+                    Math.max(0,score),totalSeconds/60,totalSeconds%60);
+            layout.setText(font, rightHud);
+            lastTime=totalSeconds;
+            lastScore=score;
+        }
 
         float topY = height - 16f;
 
         font.setColor(hasKey ? Color.LIME : Color.CYAN);
         font.draw(batch, leftHud, 20f, topY);
-
-        layout.setText(font, rightHud);
 
         font.setColor(Color.GOLD);
         font.draw(

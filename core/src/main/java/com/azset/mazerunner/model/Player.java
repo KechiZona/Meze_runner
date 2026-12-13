@@ -81,12 +81,6 @@ public class Player extends GameObject {
         health = Math.max(0, health - damage);
 
         damageCooldown = DAMAGE_COOLDOWN;
-
-        System.out.println("Player health: " + health);
-
-        if (isDead()) {
-            System.out.println("GAME OVER");
-        }
     }
 
     public boolean hasKey() {

@@ -15,20 +15,15 @@ import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Disposable;
 
 final class GameOverlay implements Disposable {
-    private static final Color MINT = Color.valueOf("58f8df");
-    private static final Color MUTED = Color.valueOf("adbbd6");
-    private static final Color DARK = Color.valueOf("0e192d");
-    private static final Color RIM = Color.valueOf("293954");
-    private static final String[] DIFFICULTY = {"EASY", "MEDIUM", "HARD"};
-    private static final int LEFT = 42, STEP = 298, WIDTH = 280, BOTTOM = 139, HEIGHT = 214;
+    private static final Color MUTED=Color.valueOf("adbbd6"), DARK=Color.valueOf("0e192d"),
+        RIM=Color.valueOf("293954"), BLUE=Color.valueOf("6083b8");
+    private static final int[] CARD_X={137,473,802};
     private final Matrix4 projection = new Matrix4().setToOrtho2D(0,0,960,540);
     private final BitmapFont font = GameHud.createFont(24);
-    private final BitmapFont title = GameHud.createFont(68);
     private final SpriteBatch batch;
     private final CircuitBoard[] boards;
     private final Texture pixel;
     private final GameHud hud = new GameHud();
-    private float time;
 
     GameOverlay(SpriteBatch batch, CircuitBoard[] boards) {
         this.batch = batch;
@@ -41,10 +36,9 @@ final class GameOverlay implements Disposable {
     }
 
     int hit(float x, float y) {
-        for (int i=0;i<boards.length;i++) {
-            int left=LEFT+i*STEP;
-            if (x>=left && x<left+WIDTH && y>=BOTTOM && y<BOTTOM+HEIGHT) return i+1;
-        }
+        float u=x*1254/960, v=(540-y)*627/540;
+        for(int i=0;i<boards.length;i++)
+            if(u>=CARD_X[i] && u<CARD_X[i]+315 && v>=186 && v<473) return i+1;
         return 0;
     }
 
@@ -54,177 +48,213 @@ final class GameOverlay implements Disposable {
         batch.setColor(Color.WHITE);
     }
 
-    private void menu(int hovered) {
-        for (int i=0; i<115; i++) {
-            float x=(i*317)%960, y=(i*i*31+i*79)%540;
-            float a=.24f+.14f*(float)Math.sin(i+time*2);
-            batch.setColor(.45f,.75f,1f,a);
-            batch.draw(pixel,x,y,i%6==0?3:1,1);
+    private void select(int hovered,int selected) {
+        sheet(mainArt,true);
+        // Only the cards use the artwork. Keep the live board previews from the game.
+        for(int i=0;i<boards.length;i++) {
+            int x=CARD_X[i]+15;
+            // The sheet has a fixed green border on card one. Repaint all three rims.
+            int left=CARD_X[i], width=i==0?320:312;
+            Color edge=selected==i+1?GREEN:hovered==i+1?CYAN:MUTED;
+            box(left-3,184,width+6,295,INK);
+            cut(left,187,width,288,edge);
+            cut(left+8,195,width-16,272,Color.BLACK);
+            batch.draw(mainArt,(left+11)*960f/1254,540-464*540f/627,
+                    (width-22)*960f/1254,266*540f/627,left+12,828,width-24,259,false,false);
+            box(x,240,289,163,INK);
+            batch.draw(boards[i].texture,x*960f/1254,540-400*540f/627,288*960f/1254,157*540f/627);
+            if(selected==i+1) {
+                box(x,240,289,5,GREEN);
+                box(x,398,289,5,GREEN);
+                box(x,240,5,163,GREEN);
+                box(x+284,240,5,163,GREEN);
+            }
         }
-        batch.setColor(Color.WHITE);
-        title.setColor(Color.WHITE);
-        title.draw(batch,"MEZE",0,488,426,Align.right,false);
-        title.setColor(MINT);
-        title.draw(batch,"RUNNER",443,488,490,Align.left,false);
-        label("YOU ARE THE VIRUS    /    CAPTURE THE CPU",0,389,960,.68f,MUTED,Align.center);
-        rect(217,381,73,1,RIM);
-        rect(670,381,73,1,RIM);
-        for (int i=0;i<boards.length;i++) {
-            CircuitBoard board=boards[i];
-            int x=LEFT+i*STEP;
-            boolean active=hovered==i+1;
-            rect(x,BOTTOM,WIDTH,HEIGHT,active?board.accent:RIM);
-            rect(x+2,BOTTOM+2,WIDTH-4,HEIGHT-4,DARK);
-            rect(x,350,WIDTH,3,board.accent);
-            batch.draw(board.texture,x+14,202,252,131);
-            rect(x+14,154,28,30,board.accent);
-            label(Integer.toString(i+1),x+14,178,28,.76f,Color.WHITE,Align.center);
-            label(board.name,x+51,179,150,.85f,Color.WHITE,Align.left);
-            label(DIFFICULTY[i],x+185,176,80,.58f,board.accent,Align.right);
-        }
-        label("Click a board or press 1 / 2 / 3",0,131,960,.72f,Color.WHITE,Align.center);
-        label("WASD / Arrows   Move       Shift   Sprint       Wheel   Zoom       R   Restart       P / Esc   Pause",
-                0,38,960,.65f,MUTED,Align.center);
+        // START is already printed on the sheet.
     }
 
     private static final Color GOLD=Color.valueOf("ffda83"), CYAN=Color.valueOf("80f5ff"),
-            RED=Color.valueOf("ff626b"), GREEN=Color.valueOf("74ffbc");
-    private final java.util.EnumMap<Mode,Texture> screens=new java.util.EnumMap<>(Mode.class);
+            INK=Color.valueOf("101625"), LIGHT=Color.valueOf("fff1d6"),
+            GREEN=Color.valueOf("5fff93"), CORAL=Color.valueOf("ff8279");
+    private final Texture mainArt=art("title"), resultArt=art("results"),
+            pauseArt=art("pause"), ranksArt=art("ranks");
     private Control over;
 
-    enum Control {
-        RESUME(358,266,244,42), RESTART(358,216,244,42), HOME(358,166,244,42),
-        SFX(358,112,116,34), MUSIC(486,112,116,34),
-        PRIMARY(264,48,206,46), BACK(490,48,206,46), RETURN(358,20,244,44),
-        NAME(264,63,206,39), RANK(490,63,206,39);
-        final int x,y,w,h;
-        Control(int x,int y,int w,int h) { this.x=x; this.y=y; this.w=w; this.h=h; }
-        boolean contains(float u,float v) { return u>=x && u<x+w && v>=y && v<y+h; }
+    private Texture art(String name) {
+        Texture image=new Texture(Gdx.files.internal("ui/"+name+".png"));
+        image.setFilter(Texture.TextureFilter.Linear,Texture.TextureFilter.Linear);
+        return image;
     }
-    private static final Control[] PAUSE_KEYS={Control.RESUME,Control.RESTART,Control.HOME,Control.SFX,Control.MUSIC};
+
+    // Coordinates relative to one half of a 1254 x 1254 sprite sheet, top-left origin.
+    enum Control {
+        START(636,306,435,85), RANK(614,400,234,68), OPTIONS(868,400,240,68), EXIT(764,471,185,52),
+        RESUME(650,238,408,84), RESTART(650,330,408,86), HOME(650,420,408,85),
+        MUSIC(599,257,481,52), SFX(599,312,481,52), FULL(599,367,481,52), DONE(651,435,409,72),
+        PRIMARY(534,364,305,85), BACK(869,364,247,85), RETURN(185,510,304,58),
+        NAME(599,195,481,55), LAUNCH(631,490,327,72), CANCEL(305,490,286,72), PAUSE_OPTIONS(494,545,266,50);
+        final int x,y,w,h;
+        Control(int x,int y,int w,int h) { this.x=x;this.y=y;this.w=w;this.h=h; }
+        boolean contains(float u,float v) {return u>=x && u<x+w && v>=y && v<y+h;}
+    }
+    private static final Control[] MENU_KEYS={Control.START,Control.RANK,Control.OPTIONS,Control.EXIT};
+    private static final Control[] PAUSE_KEYS={Control.RESUME,Control.RESTART,Control.HOME,Control.PAUSE_OPTIONS};
+    private static final Control[] OPTION_KEYS={Control.NAME,Control.MUSIC,Control.SFX,Control.FULL,Control.DONE};
+    private static final Control[] SELECT_KEYS={Control.LAUNCH,Control.CANCEL};
     private static final Control[] END_KEYS={Control.PRIMARY,Control.BACK};
-    private static final Control[] MENU_KEYS={Control.RANK,Control.NAME};
     private static final Control[] BACK_KEYS={Control.RETURN};
     private static final Control[] NONE={};
 
     Control buttonAt(Mode mode,float x,float y) {
         Control[] active=switch(mode) {
+            case MENU -> MENU_KEYS;
+            case SELECT -> SELECT_KEYS;
             case PAUSE -> PAUSE_KEYS;
+            case SETTINGS -> OPTION_KEYS;
             case WON,LOST -> END_KEYS;
             case RANKS -> BACK_KEYS;
-            case MENU -> MENU_KEYS;
             default -> NONE;
         };
         over=null;
-        for(Control key:active) if(key.contains(x,y)) over=key;
+        for(Control c:active) if(c.contains(x*1254/960, (540-y)*627/540)) over=c;
         return over;
     }
 
-    private void button(Control c,String text,Color tint) {
-        int x=c.x,y=c.y,w=c.w,h=c.h;
-        Color edge=c==over?Color.WHITE:tint;
-        for(int i=0;i<4;i++) {
-            int pad=i*2;
-            int bevel=8-i;
-            Color col=switch(i) {
-                case 0 -> edge;
-                case 1 -> DARK;
-                case 2 -> tint;
-                default -> DARK;
-            };
-            for(int j=0;j<bevel;j++) {
-                int inset=pad+bevel-j;
-                rect(x+inset,y+pad+j,w-2*inset,1,col);
-                rect(x+inset,y+h-pad-j-1,w-2*inset,1,col);
-            }
-            rect(x+pad,y+pad+bevel,w-2*pad,h-2*(pad+bevel),col);
-        }
-        batch.setColor(tint.r,tint.g,tint.b,c==over?.48f:.22f);
-        batch.draw(pixel,x+7,y+7,w-14,h-14);
-        batch.draw(pixel,x+9,y+h/2f,w-18,h/2f-8);
-        batch.setColor(Color.WHITE);
-        float scale=w<150?.60f:h<40?.67f:.92f;
-        label(text,x,y+h/2+Math.round(9*scale),w,scale,c==over?Color.WHITE:GOLD,Align.center);
+    private void sheet(Texture image, boolean lower) {
+        batch.draw(image,0,0,960,540,0,lower?630:0,1254,624,false,false);
     }
 
-    private void heading(String text,int y,float scale,Color color) {
-        title.getData().setScale(scale);
-        title.setColor(.02f,.04f,.1f,1);
-        title.draw(batch,text,0,y-6,960,Align.center,false);
-        title.setColor(color.r*.45f,color.g*.5f,color.b*.65f,1);
-        title.draw(batch,text,0,y-3,960,Align.center,false);
-        title.setColor(color);
-        title.draw(batch,text,0,y,960,Align.center,false);
-        title.draw(batch,text,1,y,960,Align.center,false);
-        title.getData().setScale(1);
+    private void box(int x,int y,int w,int h,Color color) {
+        float sx=960f/1254, sy=540f/627;
+        rect(Math.round(x*sx),540-Math.round((y+h)*sy),
+            Math.round((x+w)*sx)-Math.round(x*sx),Math.round((y+h)*sy)-Math.round(y*sy),color);
+    }
+
+    // Five columns by seven rows. Keep the menu type legible at the same pixel scale as the sprites.
+    private static final String LETTERS="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_- ";
+    private static final String[] BITS={
+        "0e11111f111111","1e11111e11111e","0f10101010100f","1e11111111111e","1f10101e10101f",
+        "1f10101e101010","0f10101711110f","1111111f111111","1f04040404041f","0702020212120c",
+        "11121418141211","1010101010101f","111b1515111111","11191513111111","0e11111111110e",
+        "1e11111e101010","0e11111115120d","1e11111e141211","0f10100e01011e","1f040404040404",
+        "1111111111110e","11111111110a04","1111111515150a","11110a040a1111","11110a04040404",
+        "1f01020408101f","0e11131519110e","040c040404040e","0e11010204081f","1e01010e01011e",
+        "02060a121f0202","1f10101e01011e","0e10101e11110e","1f010204080808","0e11110e11110e",
+        "0e11110f01010e","00040000000400","0000000000001f","0000001f000000","00000000000000"
+    };
+    private static final int[][] ROWS=new int[BITS.length][7];
+    static {
+        for(int i=0;i<BITS.length;i++) for(int j=0;j<7;j++)
+            ROWS[i][j]=Integer.parseInt(BITS[i],j*2,j*2+2,16);
+    }
+
+    private void type(String text,int cx,int cy,int scale,Color color) {
+        lettering(text,cx,cy,scale,scale,scale/3,0,color);
+    }
+
+    private void lettering(String text,int cx,int cy,int scale,int height,int weight,int extra,Color color) {
+        int left=cx-(text.length()*6-1)*scale/2;
+        for(int i=0;i<text.length();i++) {
+            int id=LETTERS.indexOf(text.charAt(i));
+            if(id<0) continue;
+            for(int j=0;j<7;j++) for(int k=0;k<5;k++) {
+                if((ROWS[id][j] & (16>>k))!=0)
+                    box(left+(i*6+k)*scale,cy-height*7/2+j*height,scale+weight,height+extra,color);
+            }
+        }
+    }
+
+    private void cut(int x,int y,int w,int h,Color c) {
+        box(x+10,y,w-20,h,c);
+        box(x+5,y+5,w-10,h-10,c);
+        box(x,y+10,w,h-20,c);
+    }
+
+    private void button(Control key,String text,Color color) {
+        int x=key.x,y=key.y,w=key.w,h=key.h;
+        boolean red=color==CORAL;
+        Color shadow=red?Color.valueOf("b73d37"):color==GREEN?Color.valueOf("19ae58"):Color.valueOf("354f77");
+        Color rim=red?Color.valueOf("ffbbae"):color==GREEN?Color.valueOf("b5ffd2"):Color.valueOf("c3dcff");
+        cut(x-5,y-5,w+10,h+14,Color.BLACK);
+        cut(x,y,w,h,shadow);
+        cut(x,y,w,h-10,rim);
+        cut(x+3,y+7,w-6,h-18,color);
+        box(x+15,y+1,w-30,2,LIGHT);
+        box(x+7,y+11,3,h-27,rim);
+        box(x+w-10,y+11,3,h-27,rim);
+        int scale=Math.min(5,(w-37)/(6*text.length()));
+        lettering(text,x+w/2,y+h/2-4,scale,h>=70?4:3,scale/2,2,INK);
     }
 
     private void stats(GameLevel level,int number,boolean won) {
-        heading(won?"SYSTEM INFECTED":"VIRUS DELETED",490,.91f,won?GREEN:RED);
-        label(won?"STAGE CLEAR   /   ACCESS GRANTED":"SYSTEM COMPROMISE TERMINATED   /   THREAT REMOVED",
-                0,414,960,.82f,won?GREEN:RED,Align.center);
-        String score=String.format(java.util.Locale.ROOT,"%06d",level.score());
-        if(won) {
-            int seconds=(int)level.elapsedSeconds();
-            label("SCORE",0,331,960,.93f,CYAN,Align.center);
-            heading(score,298,.64f,GOLD);
-            label("TIME",0,248,960,.93f,CYAN,Align.center);
-            heading(String.format(java.util.Locale.ROOT,"%02d:%02d",seconds/60,seconds%60),215,.64f,GOLD);
-        } else {
-            label("SCORE   "+score,0,163,960,.97f,Color.WHITE,Align.center);
-            label("THREAT LEVEL    CRITICAL",0,130,960,.85f,RED,Align.center);
-        }
-        button(Control.PRIMARY,won?(number==boards.length?"TOP 10":"NEXT LEVEL"):"RETRY",won?GREEN:RED);
-        button(Control.BACK,"MAIN MENU",CYAN);
+        sheet(resultArt,!won);
+        Color accent=won?GREEN:CORAL;
+        String heading=won?"SYSTEM INFECTED":"VIRUS CAUGHT";
+        int width=won?7:8;
+        lettering(heading,829,222,width,7,4,3,Color.BLACK);
+        lettering(heading,829,216,width,7,4,3,accent);
+        int seconds=(int)level.elapsedSeconds();
+        lettering(String.format(java.util.Locale.ROOT,"SCORE  %04d",level.score()),664,302,4,3,1,0,Color.WHITE);
+        lettering(String.format(java.util.Locale.ROOT,"TIME  %02d:%02d",seconds/60,seconds%60),989,302,4,3,1,0,Color.WHITE);
+        button(Control.PRIMARY,won?(number==boards.length?"TOP 10":"NEXT LEVEL"):"RETRY",accent);
+        button(Control.BACK,"MENU",BLUE);
     }
 
     private void ranks(RunRecords records) {
-        heading("MEZE RUNNER",516,.63f,CYAN);
-        label("TOP 10 INFILTRATIONS    //    LOCAL LEADERBOARD",0,466,960,.75f,GOLD,Align.center);
-        String[] headers={"RANK","NAME","SCORE","STATUS"};
-        int[] columns={239,312,530,626};
-        for(int i=0;i<4;i++) label(headers[i],columns[i],393,120,.74f,GOLD,Align.left);
-        rect(236,368,487,2,CYAN);
+        sheet(ranksArt,false);
+        // Redraw the table body from local records, including unused rows.
+        box(575,175,536,370,INK);
         for(int i=0;i<10;i++) {
-            int y=360-i*24;
-            if(i%2==0) rect(234,y-18,492,24,RIM);
-            Color color=i==0?GREEN:i<3?GOLD:CYAN;
-            label(String.format(java.util.Locale.ROOT,"%02d",i+1),249,y,54,.76f,color,Align.left);
+            int y=194+37*i;
+            if(i%2==1) box(575,y-18,536,36,RIM);
+            Color badge=i==0?GOLD:i==1?Color.LIGHT_GRAY:i==2?Color.valueOf("edaa76"):MUTED;
+            cut(602,y-13,66,26,badge);
+            type(i==9?"10":"0"+(i+1),635,y,3,INK);
             if(i>=records.best.size()) {
-                label("---",312,y,160,.68f,MUTED,Align.left);
+                type("---",790,y,3,MUTED);
                 continue;
             }
-            RunRecords.Run r=records.best.get(i);
-            label(r.name(),312,y,207,.69f,color,Align.left);
-            label(Integer.toString(r.score()),530,y,90,.72f,color,Align.left);
-            label("INFECTED "+r.level(),626,y,105,.58f,GREEN,Align.left);
+            RunRecords.Run run=records.best.get(i);
+            type(run.name(),794,y,run.name().length()>10?2:3,LIGHT);
+            type("0"+run.level(),942,y,3,LIGHT);
+            type(String.format(java.util.Locale.ROOT,"%04d",run.score()),1051,y,3,LIGHT);
         }
-        button(Control.RETURN,"MAIN MENU",CYAN);
     }
 
-    void draw(GameLevel level,int number,int hovered,Mode mode,RunRecords records,GameAudio audio,String alias) {
-        time+=Gdx.graphics.getDeltaTime();
+    private void settings(GameAudio audio,String alias,String draft) {
+        sheet(pauseArt,true);
+        box(580,194,525,330,INK);
+        boolean editing=draft!=null;
+        type("PLAYER",671,223,4,LIGHT);
+        cut(751,200,219,46,RIM);
+        type(editing?(draft.isEmpty()?"_":draft):alias,860,223,3,editing?GREEN:Color.WHITE);
+        cut(981,200,100,46,GREEN);
+        type(editing?"SAVE":"EDIT",1031,223,3,INK);
+        for(Control c:OPTION_KEYS) {
+            if(c==Control.DONE || c==Control.NAME) continue;
+            int y=c.y+26;
+            String name=c==Control.MUSIC?"MUSIC":c==Control.SFX?"SFX":"FULLSCREEN";
+            type(name,601+(name.length()*6-1)*2,y,4,LIGHT);
+            boolean on=c==Control.MUSIC?audio.musicOn:c==Control.SFX?audio.effectsOn:Gdx.graphics.isFullscreen();
+            box(599,c.y,481,2,RIM);
+            cut(914,y-20,158,40,on?GREEN:MUTED);
+            type(on?"ON":"OFF",on?968:1014,y,3,INK);
+            cut(on?1032:920,y-15,34,30,LIGHT);
+        }
+        button(Control.DONE,editing?"CANCEL":"BACK",editing?BLUE:GREEN);
+    }
+
+    void draw(GameLevel level,int number,int hovered,int selected,Mode mode,RunRecords records,GameAudio audio,String alias,String draft) {
         batch.setProjectionMatrix(projection);
         batch.begin();
-        if(mode!=Mode.PLAY && mode!=Mode.MENU) {
-            Texture art=screens.computeIfAbsent(mode,m -> new PanelArt().make(m));
-            batch.draw(art,0,0,960,540);
-        }
         switch(mode) {
-            case MENU -> {
-                menu(hovered);
-                button(Control.NAME,"N   "+alias,CYAN);
-                button(Control.RANK,"L   TOP 10",GREEN);
-            }
+            case MENU -> sheet(mainArt,false);
+            case SELECT -> select(hovered,selected);
+            case SETTINGS -> settings(audio,alias,draft);
             case RANKS -> ranks(records);
             case PAUSE -> {
-                heading("PAUSED",404,.76f,CYAN);
-                label("MEZE RUNNER",0,348,960,.78f,MUTED,Align.center);
-                button(Control.RESUME,"RESUME",CYAN);
-                button(Control.RESTART,"RESTART",CYAN);
-                button(Control.HOME,"MAIN MENU",CYAN);
-                button(Control.SFX,"SFX: "+(audio.effectsOn?"ON":"OFF"),CYAN);
-                button(Control.MUSIC,"MUSIC: "+(audio.musicOn?"ON":"OFF"),CYAN);
+                sheet(pauseArt,false);
+                button(Control.PAUSE_OPTIONS,"SETTINGS",BLUE);
             }
             case WON,LOST -> stats(level,number,mode==Mode.WON);
             case PLAY -> {
@@ -233,9 +263,17 @@ final class GameOverlay implements Disposable {
                 rect(0,492,960,2,board.accent);
                 hud.render(batch,960,540,level.player().getHealth(),Player.MAX_HEALTH,
                         level.player().hasKey(),level.score(),level.elapsedSeconds());
+                String notice=level.lifeNotice();
+                if(!notice.isEmpty()) {
+                    Color tint=notice.startsWith("-")?CORAL:notice.startsWith("TRAP")?GOLD:GREEN;
+                    label(notice,20,485,180,.78f,tint,Align.left);
+                }
                 label("0"+number+"   "+board.name+"    /    "+(level.exitOpen()?"Capture CPU":"Find CPU key"),
                         0,524,960,.78f,board.accent,Align.center);
             }
+        }
+        if(over!=null) {
+            box(over.x,over.y,over.w,over.h,new Color(1,1,1,.14f));
         }
         batch.end();
     }
@@ -247,9 +285,8 @@ final class GameOverlay implements Disposable {
     }
 
     @Override public void dispose() {
-        screens.values().forEach(Texture::dispose);
+        mainArt.dispose(); resultArt.dispose(); pauseArt.dispose(); ranksArt.dispose();
         hud.dispose();
-        title.dispose();
         font.dispose();
         pixel.dispose();
     }
