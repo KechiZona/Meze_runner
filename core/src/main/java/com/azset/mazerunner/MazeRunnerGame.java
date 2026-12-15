@@ -1,5 +1,11 @@
 package com.azset.mazerunner;
 
+import com.azset.mazerunner.controls.KeyBindings;
+import com.azset.mazerunner.controls.KeyBindingsLoader;
+import com.badlogic.gdx.files.FileHandle;
+import com.badlogic.gdx.utils.GdxRuntimeException;
+import java.io.IOException;
+import java.io.Reader;
 import com.azset.mazerunner.map.GameMap;
 import com.azset.mazerunner.map.MapLoader;
 import com.azset.mazerunner.map.MapRenderer;
@@ -8,12 +14,11 @@ import com.azset.mazerunner.model.Player;
 import com.badlogic.gdx.Game;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
-import com.badlogic.gdx.graphics.Color;
+import com.azset.mazerunner.ui.GameMenu;
 import com.badlogic.gdx.graphics.OrthographicCamera;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
-import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.FitViewport;
 import com.badlogic.gdx.InputAdapter;
@@ -21,7 +26,6 @@ import com.azset.mazerunner.collision.CollisionSystem;
 import com.azset.mazerunner.model.EnemyManager;
 import com.azset.mazerunner.model.EnemyRenderer;
 import com.azset.mazerunner.model.EnemyCollision;
-import com.badlogic.gdx.graphics.g2d.BitmapFont;
 
 import com.azset.mazerunner.model.KeyManager;
 import com.azset.mazerunner.model.KeyRenderer;
@@ -33,16 +37,20 @@ import com.azset.mazerunner.ui.GameHud;
 
 
 public class MazeRunnerGame extends Game {
-    private ShapeRenderer shapes;
+    private GameMenu menu;
+    private GameAudio audio;
+    private int level;
+    private float radarRadius;
+    private FitViewport hudViewport;
     private OrthographicCamera cam;
     private Player player;
+    private KeyBindings keyBindings;
     private SpriteBatch batch;
     private Texture playerTexture;
     private FitViewport viewport;
     private CollisionSystem collisionSystem;
     private EnemyManager enemyManager;
     private EnemyRenderer enemyRenderer;
-    private BitmapFont font;
     private boolean win = false;
     private ScoreManager scoreManager;
     private GameHud gameHud;
@@ -103,7 +111,21 @@ public class MazeRunnerGame extends Game {
         }
     }
 
-    private void restartGame() {
+    public void loadMap(int number) {
+        GameMap next = new MapLoader().load("maps/level" + number + ".properties");
+        if (mapRenderer != null) {
+            mapRenderer.dispose();
+        }
+        level = number;
+        map = next;
+        mapRenderer = new MapRenderer(map, batch);
+        collisionSystem = new CollisionSystem(map);
+        gameHud.setMap(map);
+        cam.zoom = 1f;
+        restartGame();
+    }
+
+    public void restartGame() {
 
         int[] entry = map.getEntryCoordinates();
 
@@ -114,6 +136,7 @@ public class MazeRunnerGame extends Game {
         float startY = (map.getHeight() - 1 - entry[1]) * tileSize;
         win = false;
         scoreManager.reset();
+        radarRadius = 0;
 
         startX += (tileSize - playerSize) / 2f;
         startY += (tileSize - playerSize) / 2f;
@@ -128,6 +151,17 @@ public class MazeRunnerGame extends Game {
 
     @Override
     public void create() {
+        FileHandle controls = Gdx.files.local("user-controls.properties");
+        if (!controls.exists()) {
+            controls = Gdx.files.internal("controls.properties");
+        }
+        try (Reader reader = controls.reader("UTF-8")) {
+            keyBindings = new KeyBindingsLoader().load(reader);
+        } catch (IOException | GdxRuntimeException | IllegalArgumentException e) {
+            Gdx.app.error("Controls", "Using default keys", e);
+            keyBindings = new KeyBindings();
+        }
+
         batch = new SpriteBatch();
 
         playerTexture = new Texture(
@@ -143,95 +177,81 @@ public class MazeRunnerGame extends Game {
         );
 
         cam = new OrthographicCamera();
-
-
-
-        MapLoader loader = new MapLoader();
-
-        // Xerite buradan secilir.
-        map = loader.load("maps/level3.properties");
-
-        int[] entry = map.getEntryCoordinates();
-
-        float tileSize = map.getTileSize();
-        float playerSize = 12f;
-
-        float startX = entry[0] * tileSize;
-        float startY = (map.getHeight() - 1 - entry[1]) * tileSize;
-
-        startX += (tileSize - playerSize) / 2f;
-        startY += (tileSize - playerSize) / 2f;
-
-        player = new Player(startX, startY, playerSize);
-
-        collisionSystem = new CollisionSystem(map);
-
         viewport = new FitViewport(VIEW_WIDTH, VIEW_HEIGHT, cam);
+        hudCamera = new OrthographicCamera();
+        hudViewport = new FitViewport(960, 540, hudCamera);
+        resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
 
-        viewport.update(
-                Gdx.graphics.getWidth(),
-                Gdx.graphics.getHeight(),
-                true
-        );
-
-        cam.zoom = 1f;
-
-        mapRenderer = new MapRenderer(map, batch);
-
-        enemyManager = new EnemyManager(map);
         enemyRenderer = new EnemyRenderer();
-
-        keyManager = new KeyManager(map);
         keyRenderer = new KeyRenderer();
         scoreManager = new ScoreManager();
-
-        font = new BitmapFont();
-        font.getData().setScale(0.7f);
-
-        hudCamera = new OrthographicCamera();
-
-        hudCamera.setToOrtho(
-                false,
-                Gdx.graphics.getWidth(),
-                Gdx.graphics.getHeight()
-        );
-
-        hudCamera.update();
-
         gameHud = new GameHud();
+        audio = new GameAudio();
+        menu = new GameMenu(this, keyBindings, audio, gameHud);
+        loadMap(3);
 
+        Gdx.input.setInputProcessor(new InputAdapter() {
+
+            @Override
+            public boolean keyTyped(char character) {
+                return menu.typeName(character);
+            }
+
+            @Override
+            public boolean scrolled(float amountX, float amountY) {
+
+                if (!menu.playing()) return false;
+                cam.zoom += amountY * 0.1f;
+
+                cam.zoom = MathUtils.clamp(
+                        cam.zoom,
+                        MIN_ZOOM,
+                        MAX_ZOOM
+                );
+
+                return true;
+            }
+        });
 
     }
 
     @Override
     public void render() {
-        float dt = Gdx.graphics.getDeltaTime();
-
-        if (Gdx.input.isKeyJustPressed(Input.Keys.R)) {
+        float dt = Math.min(Gdx.graphics.getDeltaTime(), 0.05f);
+        if (!menu.playing()) {
+            menu.update(hudViewport);
+        } else if (Gdx.input.isKeyJustPressed(keyBindings.getPause())) {
+            menu.pause();
+        } else if (Gdx.input.isKeyJustPressed(Input.Keys.R)) {
             restartGame();
-        }
-
-        if (!player.isDead() && !win) {
+        } else {
+            int health = player.getHealth();
+            boolean hadKey = player.hasKey();
+            float speed = Gdx.input.isKeyPressed(keyBindings.getSprint()) ? 0.9f : 0.6f;
             scoreManager.update(dt);
             player.update(dt);
 
-            if (Gdx.input.isKeyPressed(Input.Keys.W)) {
-                collisionSystem.movePlayer(player, 0, 0.6f, dt);
+            if (Gdx.input.isKeyPressed(keyBindings.getUp())) {
+                collisionSystem.movePlayer(player, 0, speed, dt);
             }
 
-            if (Gdx.input.isKeyPressed(Input.Keys.S)) {
-                collisionSystem.movePlayer(player, 0, -0.6f, dt);
+            if (Gdx.input.isKeyPressed(keyBindings.getDown())) {
+                collisionSystem.movePlayer(player, 0, -speed, dt);
             }
 
-            if (Gdx.input.isKeyPressed(Input.Keys.A)) {
-                collisionSystem.movePlayer(player, -0.6f, 0, dt);
+            if (Gdx.input.isKeyPressed(keyBindings.getLeft())) {
+                collisionSystem.movePlayer(player, -speed, 0, dt);
             }
 
-            if (Gdx.input.isKeyPressed(Input.Keys.D)) {
-                collisionSystem.movePlayer(player, 0.6f, 0, dt);
+            if (Gdx.input.isKeyPressed(keyBindings.getRight())) {
+                collisionSystem.movePlayer(player, speed, 0, dt);
             }
 
 
+            // One wave every four seconds, expanding for two seconds.
+            float waveTime = scoreManager.getElapsedSeconds() % 4f;
+            radarRadius = waveTime < 2f ? waveTime * map.getTileSize() * 1.5f : 0;
+            collisionSystem.checkTraps(player, radarRadius);
             enemyManager.update(dt, player);
 
             EnemyCollision.checkCollisions(
@@ -244,7 +264,14 @@ public class MazeRunnerGame extends Game {
                     keyManager
             );
 
-            checkWinCondition();
+            if (!player.isDead()) {
+                checkWinCondition();
+            }
+            audio.playEffect(win, player.isDead(), player.getHealth() < health,
+                    !hadKey && player.hasKey());
+            if (win || player.isDead()) {
+                menu.finish(win, scoreManager.calculateScore(player.getHealth()), level);
+            }
 
         }
 
@@ -288,24 +315,7 @@ public class MazeRunnerGame extends Game {
         cam.update();
 
         batch.setProjectionMatrix(cam.combined);
-        mapRenderer.render();
-
-        Gdx.input.setInputProcessor(new InputAdapter() {
-
-            @Override
-            public boolean scrolled(float amountX, float amountY) {
-
-                cam.zoom += amountY * 0.1f;
-
-                cam.zoom = MathUtils.clamp(
-                        cam.zoom,
-                        MIN_ZOOM,
-                        MAX_ZOOM
-                );
-
-                return true;
-            }
-        });
+        mapRenderer.render(player.hasKey(), radarRadius);
 
         batch.begin();
         enemyRenderer.render(batch, enemyManager);
@@ -322,27 +332,21 @@ public class MazeRunnerGame extends Game {
 
         batch.end();
 
-        // HUD rendering
+        hudViewport.apply();
         batch.setProjectionMatrix(hudCamera.combined);
-
         batch.begin();
-
-        gameHud.render(
-                batch,
-                player.getHealth(),
-                PLAYER_MAX_HEALTH,
-                player.hasKey(),
-                scoreManager.calculateScore(player.getHealth()),
-                scoreManager.getElapsedSeconds()
-        );
-
+        if (menu.playing()) {
+            gameHud.render(batch, player, PLAYER_MAX_HEALTH, scoreManager, level);
+        } else {
+            menu.render(batch);
+        }
         batch.end();
     }
-
 
     @Override
     public void resize(int width, int height) {
         viewport.update(width, height, true);
+        hudViewport.update(width, height, true);
     }
     @Override
     public void dispose() {
@@ -351,7 +355,7 @@ public class MazeRunnerGame extends Game {
         playerTexture.dispose();
         enemyRenderer.dispose();
         keyRenderer.dispose();
-        font.dispose();
+        audio.dispose();
         gameHud.dispose();
     }
 }

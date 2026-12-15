@@ -11,6 +11,7 @@ public class GameMap {
     private final int height;
     private final int tileSize;
 
+    private final List<int[]> radars = new ArrayList<>();
     private final List<int[]> keyCoordinates;
     private final List<int[]> lifePickupCoordinates;
     private final List<int[]> enemyCoordinates;
@@ -106,6 +107,10 @@ public class GameMap {
 
             this.tiles[y][x] = tile;
             assigned[y][x] = true;
+
+            if (tile == TileType.RADAR) {
+                radars.add(new int[]{x, y});
+            }
 
             if (tile == TileType.ENTRY) {
 
@@ -224,6 +229,10 @@ public class GameMap {
         }
 
         throw new IllegalStateException("Map has no ENTRY tile");
+    }
+
+    public List<int[]> getRadars() {
+        return radars;
     }
 
     public List<int[]> getEnemyCoordinates() {

@@ -26,7 +26,8 @@ public enum TileType {
     WALL_HEATSINK(19, "tile_wall_heatsink.png", true),
     WALL_HEATSINK_HORIZONTAL(20, "tile_wall_heatsink(horizotal).png", true),
     WALL_SLOT(21, "tile_wall_slot.png", true),
-    WALL_VERTICAL(22, "tile_wall(vertical).png", true);
+    WALL_VERTICAL(22, "tile_wall(vertical).png", true),
+    RADAR(23, "radar_tower.png", false);
 
     private final int code;
     private final String assetName;
